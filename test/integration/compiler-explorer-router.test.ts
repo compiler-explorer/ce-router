@@ -145,6 +145,28 @@ describe('CompilerExplorerRouter', () => {
                 router.getMockResultWaiter().waitForResult = originalWaitForResult;
             });
 
+            it('should compress large compile results', async () => {
+                const asm = Array.from({length: 200}, (_, i) => ({text: `mov eax, ${i}`}));
+                router.getMockResultWaiter().waitForResult = async () => ({asm, code: 0, stdout: [], stderr: []});
+
+                const gzipped = await request(app)
+                    .post('/api/compiler/g132/compile')
+                    .set('Accept', 'application/json')
+                    .set('Accept-Encoding', 'gzip')
+                    .send({source: 'int main() {}', options: ['-O2']})
+                    .expect(200);
+                expect(gzipped.headers['content-encoding']).toBe('gzip');
+                expect(gzipped.body.asm).toEqual(asm);
+
+                const brotli = await request(app)
+                    .post('/api/compiler/g132/compile')
+                    .set('Accept', 'application/json')
+                    .set('Accept-Encoding', 'br, gzip')
+                    .send({source: 'int main() {}', options: ['-O2']})
+                    .expect(200);
+                expect(brotli.headers['content-encoding']).toBe('br');
+            });
+
             it('should handle cmake request successfully', async () => {
                 const compilationResult = {
                     stdout: [{text: 'CMake successful'}],
