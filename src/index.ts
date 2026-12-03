@@ -174,11 +174,14 @@ async function main() {
     logger.info(`HTTP keep-alive timeout ${KEEP_ALIVE_TIMEOUT_MS}ms`);
 
     // Graceful shutdown handler. Under systemd the process can get SIGTERM twice (once from systemd and once
-    // relayed by sudo), so only the first signal starts the shutdown. In-flight compilations get as long as
-    // they would have had anyway, plus a little time to send their responses.
+    // relayed by sudo), so a repeated SIGTERM is ignored; a second Ctrl-C exits at once. Compilations in flight
+    // get as long as they would have had anyway, plus a little time to send their responses.
     let shuttingDown = false;
     const gracefulShutdown = (signal: string) => {
-        if (shuttingDown) return;
+        if (shuttingDown) {
+            if (signal === 'SIGINT') process.exit(1);
+            return;
+        }
         shuttingDown = true;
         logger.info(`${signal} received, shutting down gracefully...`);
         closeServerGracefully(server, (TIMEOUT_SECONDS + 5) * 1000, () => {

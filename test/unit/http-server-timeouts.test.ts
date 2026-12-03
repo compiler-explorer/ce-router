@@ -60,6 +60,37 @@ describe('closeServerGracefully', () => {
         agent.destroy();
     });
 
+    it('closes a connection that keeps carrying requests once its current request is answered', async () => {
+        const port = await listen((_req, res) => {
+            setTimeout(() => res.end('done'), 100);
+        });
+        const agent = new Agent({keepAlive: true, maxSockets: 1});
+        const get = () =>
+            new Promise<string | undefined>((resolve, reject) => {
+                request({port, host: '127.0.0.1', agent}, res => {
+                    res.resume();
+                    res.on('end', () => resolve(res.headers.connection));
+                })
+                    .on('error', reject)
+                    .end();
+            });
+        // The agent sends the second request down the same connection as soon as the first is answered, as a
+        // load balancer reusing its connections would.
+        const first = get();
+        const second = get();
+        await new Promise(resolve => setTimeout(resolve, 20));
+
+        const started = Date.now();
+        const closed = new Promise<number>(resolve =>
+            closeServerGracefully(server as Server, 10000, () => resolve(Date.now() - started)),
+        );
+
+        await first;
+        expect(await second).toBe('close');
+        expect(await closed).toBeLessThan(2000);
+        agent.destroy();
+    });
+
     it('gives up after the maximum wait', async () => {
         const port = await listen(() => {});
         request({port, host: '127.0.0.1'})
