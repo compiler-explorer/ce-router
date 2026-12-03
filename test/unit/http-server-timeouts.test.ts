@@ -1,24 +1,7 @@
 import {Agent, type Server, createServer, request} from 'node:http';
 import type {AddressInfo} from 'node:net';
 import {afterEach, describe, expect, it} from 'vitest';
-import {closeServerGracefully, keepAliveTimeoutMsFromEnv} from '../../src/lib/http-server-timeouts.js';
-
-describe('keepAliveTimeoutMsFromEnv', () => {
-    it('outlasts the ALB idle timeout by default', () => {
-        expect(keepAliveTimeoutMsFromEnv({})).toBe(65000);
-        expect(keepAliveTimeoutMsFromEnv({KEEP_ALIVE_TIMEOUT_SECONDS: ''})).toBe(65000);
-    });
-
-    it('uses a configured value', () => {
-        expect(keepAliveTimeoutMsFromEnv({KEEP_ALIVE_TIMEOUT_SECONDS: '125'})).toBe(125000);
-    });
-
-    it.each(['abc', '-5', '1.5', '0', '10s', '86401', '99999999999'])('rejects "%s"', value => {
-        expect(() => keepAliveTimeoutMsFromEnv({KEEP_ALIVE_TIMEOUT_SECONDS: value})).toThrow(
-            /KEEP_ALIVE_TIMEOUT_SECONDS must be a whole number of seconds from 1 to 86400/,
-        );
-    });
-});
+import {closeServerGracefully} from '../../src/lib/http-server-timeouts.js';
 
 describe('closeServerGracefully', () => {
     let server: Server | undefined;

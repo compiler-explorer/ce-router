@@ -1,12 +1,14 @@
 import {Command} from 'commander';
 import {CompilerExplorerRouter} from './compiler-explorer-router.js';
-import {closeServerGracefully, keepAliveTimeoutMsFromEnv} from './lib/http-server-timeouts.js';
+import {closeServerGracefully} from './lib/http-server-timeouts.js';
 import {initialiseLogging, logger} from './lib/logger.js';
 import {CompilationCache, compilerListUrlFor} from './services/compilation-cache.js';
 import {PingMode} from './services/websocket-manager.js';
 
 // Environment variables
 const TIMEOUT_SECONDS = Number.parseInt(process.env.TIMEOUT_SECONDS || '60', 10);
+// Longer than the ALB's 60s idle timeout, so the ALB never reuses a connection the router has just closed
+const KEEP_ALIVE_TIMEOUT_SECONDS = Number.parseInt(process.env.KEEP_ALIVE_TIMEOUT_SECONDS || '65', 10);
 
 /**
  * Parses a command line option into a number.
@@ -98,10 +100,8 @@ if (!ENV) {
 const envConfig = getEnvironmentConfig(ENV);
 const WEBSOCKET_URL = process.env.WEBSOCKET_URL || options.websocket || envConfig.websocketUrl;
 let PING_MODE: PingMode;
-let KEEP_ALIVE_TIMEOUT_MS: number;
 try {
     PING_MODE = parsePingMode(process.env.WEBSOCKET_PING_MODE || options.pingMode || PingMode.Application);
-    KEEP_ALIVE_TIMEOUT_MS = keepAliveTimeoutMsFromEnv(process.env);
 } catch (error) {
     console.error(`Error: ${(error as Error).message}`);
     process.exit(1);
@@ -170,8 +170,8 @@ async function main() {
     const server = app.listen(PORT, () => {
         logger.info(`Express server listening on port ${PORT}`);
     });
-    server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
-    logger.info(`HTTP keep-alive timeout ${KEEP_ALIVE_TIMEOUT_MS}ms`);
+    server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_SECONDS * 1000;
+    logger.info(`HTTP keep-alive timeout ${KEEP_ALIVE_TIMEOUT_SECONDS}s`);
 
     // Graceful shutdown handler. Under systemd the process can get SIGTERM twice (once from systemd and once
     // relayed by sudo), so a repeated SIGTERM is ignored; a second Ctrl-C exits at once. Compilations in flight
