@@ -1,11 +1,13 @@
 import {Command} from 'commander';
 import {CompilerExplorerRouter} from './compiler-explorer-router.js';
+import {closeServerGracefully} from './lib/http-server-timeouts.js';
 import {initialiseLogging, logger} from './lib/logger.js';
 import {CompilationCache, compilerListUrlFor} from './services/compilation-cache.js';
 import {PingMode} from './services/websocket-manager.js';
 
 // Environment variables
 const TIMEOUT_SECONDS = Number.parseInt(process.env.TIMEOUT_SECONDS || '60', 10);
+const KEEP_ALIVE_TIMEOUT_SECONDS = Number.parseInt(process.env.KEEP_ALIVE_TIMEOUT_SECONDS || '5', 10);
 
 /**
  * Parses a command line option into a number.
@@ -167,11 +169,21 @@ async function main() {
     const server = app.listen(PORT, () => {
         logger.info(`Express server listening on port ${PORT}`);
     });
+    server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_SECONDS * 1000;
+    logger.info(`HTTP keep-alive timeout ${KEEP_ALIVE_TIMEOUT_SECONDS}s`);
 
-    // Graceful shutdown handler
+    // Graceful shutdown handler. Under systemd the process can get SIGTERM twice (once from systemd and once
+    // relayed by sudo), so a repeated SIGTERM is ignored; a second Ctrl-C exits at once. Compilations in flight
+    // get as long as they would have had anyway, plus a little time to send their responses.
+    let shuttingDown = false;
     const gracefulShutdown = (signal: string) => {
+        if (shuttingDown) {
+            if (signal === 'SIGINT') process.exit(1);
+            return;
+        }
+        shuttingDown = true;
         logger.info(`${signal} received, shutting down gracefully...`);
-        server.close(() => {
+        closeServerGracefully(server, (TIMEOUT_SECONDS + 5) * 1000, () => {
             logger.info('HTTP server closed');
             router.stop();
             compilationCache?.stop();

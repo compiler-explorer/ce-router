@@ -1,3 +1,4 @@
+import compression from 'compression';
 import express from 'express';
 import type {Application, Request, Response} from 'express';
 import {logger} from './lib/logger.js';
@@ -67,6 +68,10 @@ export class CompilerExplorerRouter {
     }
 
     private setupMiddleware(): void {
+        // Compile results are mostly assembly text and compress well, so compress them here rather than
+        // relying on a proxy in front of the router to do it.
+        this.app.use(compression());
+
         // Middleware - handle multiple content types
         this.app.use(express.json({limit: '16mb'}));
         this.app.use(express.text({limit: '16mb', type: 'text/plain'}));
