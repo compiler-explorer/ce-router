@@ -1,51 +1,78 @@
-import {createServer} from 'node:http';
-import {describe, expect, it} from 'vitest';
-import {applyHttpServerTimeouts, httpServerTimeoutsFromEnv} from '../../src/lib/http-server-timeouts.js';
+import {Agent, type Server, createServer, request} from 'node:http';
+import type {AddressInfo} from 'node:net';
+import {afterEach, describe, expect, it} from 'vitest';
+import {closeServerGracefully, keepAliveTimeoutMsFromEnv} from '../../src/lib/http-server-timeouts.js';
 
-describe('httpServerTimeoutsFromEnv', () => {
+describe('keepAliveTimeoutMsFromEnv', () => {
     it('outlasts the ALB idle timeout by default', () => {
-        expect(httpServerTimeoutsFromEnv({})).toEqual({keepAliveTimeoutMs: 65000, headersTimeoutMs: 66000});
+        expect(keepAliveTimeoutMsFromEnv({})).toBe(65000);
+        expect(keepAliveTimeoutMsFromEnv({KEEP_ALIVE_TIMEOUT_SECONDS: ''})).toBe(65000);
     });
 
-    it('treats empty values as unset', () => {
-        expect(httpServerTimeoutsFromEnv({KEEP_ALIVE_TIMEOUT_SECONDS: '', HEADERS_TIMEOUT_SECONDS: ''})).toEqual({
-            keepAliveTimeoutMs: 65000,
-            headersTimeoutMs: 66000,
-        });
+    it('uses a configured value', () => {
+        expect(keepAliveTimeoutMsFromEnv({KEEP_ALIVE_TIMEOUT_SECONDS: '125'})).toBe(125000);
     });
 
-    it('derives the headers timeout from a configured keep-alive timeout', () => {
-        expect(httpServerTimeoutsFromEnv({KEEP_ALIVE_TIMEOUT_SECONDS: '125'})).toEqual({
-            keepAliveTimeoutMs: 125000,
-            headersTimeoutMs: 126000,
-        });
-    });
-
-    it('accepts both values set explicitly', () => {
-        expect(httpServerTimeoutsFromEnv({KEEP_ALIVE_TIMEOUT_SECONDS: '90', HEADERS_TIMEOUT_SECONDS: '100'})).toEqual({
-            keepAliveTimeoutMs: 90000,
-            headersTimeoutMs: 100000,
-        });
-    });
-
-    it.each(['abc', '-5', '1.5', '0', '10s'])('rejects a keep-alive timeout of "%s"', value => {
-        expect(() => httpServerTimeoutsFromEnv({KEEP_ALIVE_TIMEOUT_SECONDS: value})).toThrow(
-            /KEEP_ALIVE_TIMEOUT_SECONDS must be a whole number/,
+    it.each(['abc', '-5', '1.5', '0', '10s', '86401', '99999999999'])('rejects "%s"', value => {
+        expect(() => keepAliveTimeoutMsFromEnv({KEEP_ALIVE_TIMEOUT_SECONDS: value})).toThrow(
+            /KEEP_ALIVE_TIMEOUT_SECONDS must be a whole number of seconds from 1 to 86400/,
         );
-    });
-
-    it('rejects a headers timeout that is not longer than the keep-alive timeout', () => {
-        expect(() =>
-            httpServerTimeoutsFromEnv({KEEP_ALIVE_TIMEOUT_SECONDS: '65', HEADERS_TIMEOUT_SECONDS: '65'}),
-        ).toThrow(/HEADERS_TIMEOUT_SECONDS \(65\) must be greater than KEEP_ALIVE_TIMEOUT_SECONDS \(65\)/);
     });
 });
 
-describe('applyHttpServerTimeouts', () => {
-    it('sets both timeouts on the server', () => {
-        const server = createServer();
-        applyHttpServerTimeouts(server, {keepAliveTimeoutMs: 65000, headersTimeoutMs: 66000});
-        expect(server.keepAliveTimeout).toBe(65000);
-        expect(server.headersTimeout).toBe(66000);
+describe('closeServerGracefully', () => {
+    let server: Server | undefined;
+
+    afterEach(() => {
+        server?.closeAllConnections();
+        server?.close();
+    });
+
+    async function listen(handler: Parameters<typeof createServer>[1]): Promise<number> {
+        server = createServer(handler);
+        server.keepAliveTimeout = 60000;
+        await new Promise<void>(resolve => server?.listen(0, '127.0.0.1', resolve));
+        return (server.address() as AddressInfo).port;
+    }
+
+    it('does not wait out the keep-alive timeout of a connection whose request was in flight', async () => {
+        let respond: () => void = () => {};
+        const port = await listen((_req, res) => {
+            respond = () => res.end('done');
+        });
+        const agent = new Agent({keepAlive: true});
+        const response = new Promise<void>(resolve => {
+            request({port, host: '127.0.0.1', agent}, res => {
+                res.resume();
+                res.on('end', resolve);
+            }).end();
+        });
+        await new Promise(resolve => setTimeout(resolve, 100));
+
+        const started = Date.now();
+        const closed = new Promise<number>(resolve =>
+            closeServerGracefully(server as Server, 10000, () => resolve(Date.now() - started)),
+        );
+        respond();
+        await response;
+
+        expect(await closed).toBeLessThan(2000);
+        agent.destroy();
+    });
+
+    it('gives up after the maximum wait', async () => {
+        const port = await listen(() => {});
+        request({port, host: '127.0.0.1'})
+            .on('error', () => {})
+            .end();
+        await new Promise(resolve => setTimeout(resolve, 100));
+
+        const started = Date.now();
+        const elapsed = await new Promise<number>(resolve =>
+            closeServerGracefully(server as Server, 300, () => resolve(Date.now() - started)),
+        );
+
+        expect(elapsed).toBeGreaterThanOrEqual(250);
+        expect(elapsed).toBeLessThan(2000);
     });
 });

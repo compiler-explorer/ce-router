@@ -1,6 +1,6 @@
 import {Command} from 'commander';
 import {CompilerExplorerRouter} from './compiler-explorer-router.js';
-import {HttpServerTimeouts, applyHttpServerTimeouts, httpServerTimeoutsFromEnv} from './lib/http-server-timeouts.js';
+import {closeServerGracefully, keepAliveTimeoutMsFromEnv} from './lib/http-server-timeouts.js';
 import {initialiseLogging, logger} from './lib/logger.js';
 import {CompilationCache, compilerListUrlFor} from './services/compilation-cache.js';
 import {PingMode} from './services/websocket-manager.js';
@@ -98,10 +98,10 @@ if (!ENV) {
 const envConfig = getEnvironmentConfig(ENV);
 const WEBSOCKET_URL = process.env.WEBSOCKET_URL || options.websocket || envConfig.websocketUrl;
 let PING_MODE: PingMode;
-let HTTP_SERVER_TIMEOUTS: HttpServerTimeouts;
+let KEEP_ALIVE_TIMEOUT_MS: number;
 try {
     PING_MODE = parsePingMode(process.env.WEBSOCKET_PING_MODE || options.pingMode || PingMode.Application);
-    HTTP_SERVER_TIMEOUTS = httpServerTimeoutsFromEnv(process.env);
+    KEEP_ALIVE_TIMEOUT_MS = keepAliveTimeoutMsFromEnv(process.env);
 } catch (error) {
     console.error(`Error: ${(error as Error).message}`);
     process.exit(1);
@@ -170,15 +170,18 @@ async function main() {
     const server = app.listen(PORT, () => {
         logger.info(`Express server listening on port ${PORT}`);
     });
-    applyHttpServerTimeouts(server, HTTP_SERVER_TIMEOUTS);
-    logger.info(
-        `HTTP keep-alive timeout ${HTTP_SERVER_TIMEOUTS.keepAliveTimeoutMs}ms, headers timeout ${HTTP_SERVER_TIMEOUTS.headersTimeoutMs}ms`,
-    );
+    server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
+    logger.info(`HTTP keep-alive timeout ${KEEP_ALIVE_TIMEOUT_MS}ms`);
 
-    // Graceful shutdown handler
+    // Graceful shutdown handler. Under systemd the process can get SIGTERM twice (once from systemd and once
+    // relayed by sudo), so only the first signal starts the shutdown. In-flight compilations get as long as
+    // they would have had anyway, plus a little time to send their responses.
+    let shuttingDown = false;
     const gracefulShutdown = (signal: string) => {
+        if (shuttingDown) return;
+        shuttingDown = true;
         logger.info(`${signal} received, shutting down gracefully...`);
-        server.close(() => {
+        closeServerGracefully(server, (TIMEOUT_SECONDS + 5) * 1000, () => {
             logger.info('HTTP server closed');
             router.stop();
             compilationCache?.stop();

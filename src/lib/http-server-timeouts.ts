@@ -1,44 +1,47 @@
 import type {Server} from 'node:http';
 
-export interface HttpServerTimeouts {
-    keepAliveTimeoutMs: number;
-    headersTimeoutMs: number;
-}
-
 // The ALB in front of the router closes idle connections after 60 seconds. The router has to keep an idle
 // connection open for longer than that, or the ALB can send a request down a connection the router has just
 // closed, and the client gets a 502. Node's own default is 5 seconds.
 export const DEFAULT_KEEP_ALIVE_TIMEOUT_SECONDS = 65;
 
-function parseSeconds(name: string, value: string | undefined, fallback: number): number {
-    if (value === undefined || value === '') return fallback;
-    if (!/^\d+$/.test(value) || Number.parseInt(value, 10) === 0) {
-        throw new Error(`${name} must be a whole number of seconds greater than zero, not "${value}"`);
+// Node arms the keep-alive timer with a 32-bit millisecond count, and silently uses 1ms for anything larger.
+// A day is far above any load balancer's idle timeout and well inside that range.
+const MAX_KEEP_ALIVE_TIMEOUT_SECONDS = 24 * 60 * 60;
+
+/** Reads the HTTP server's keep-alive timeout, in milliseconds, from KEEP_ALIVE_TIMEOUT_SECONDS. */
+export function keepAliveTimeoutMsFromEnv(env: NodeJS.ProcessEnv): number {
+    const value = env.KEEP_ALIVE_TIMEOUT_SECONDS;
+    if (value === undefined || value === '') return DEFAULT_KEEP_ALIVE_TIMEOUT_SECONDS * 1000;
+    const seconds = /^\d+$/.test(value) ? Number.parseInt(value, 10) : Number.NaN;
+    if (!(seconds > 0 && seconds <= MAX_KEEP_ALIVE_TIMEOUT_SECONDS)) {
+        throw new Error(
+            `KEEP_ALIVE_TIMEOUT_SECONDS must be a whole number of seconds from 1 to ${MAX_KEEP_ALIVE_TIMEOUT_SECONDS}, not "${value}"`,
+        );
     }
-    return Number.parseInt(value, 10);
+    return seconds * 1000;
 }
 
 /**
- * Reads the HTTP server's keep-alive and headers timeouts from KEEP_ALIVE_TIMEOUT_SECONDS and
- * HEADERS_TIMEOUT_SECONDS. The headers timeout defaults to one second more than the keep-alive timeout,
- * because Node can drop a reused connection if the headers timeout is the shorter of the two.
+ * Stops the server accepting connections, and calls `onClosed` once the open ones have gone.
+ *
+ * `server.close()` only closes connections that are idle at that moment. A connection with a request in flight
+ * stays open after its response, for the whole keep-alive timeout, and can carry further requests meanwhile. So
+ * this closes connections as they become idle, and gives up waiting after `maxWaitMs`.
  */
-export function httpServerTimeoutsFromEnv(env: NodeJS.ProcessEnv): HttpServerTimeouts {
-    const keepAliveSeconds = parseSeconds(
-        'KEEP_ALIVE_TIMEOUT_SECONDS',
-        env.KEEP_ALIVE_TIMEOUT_SECONDS,
-        DEFAULT_KEEP_ALIVE_TIMEOUT_SECONDS,
-    );
-    const headersSeconds = parseSeconds('HEADERS_TIMEOUT_SECONDS', env.HEADERS_TIMEOUT_SECONDS, keepAliveSeconds + 1);
-    if (headersSeconds <= keepAliveSeconds) {
-        throw new Error(
-            `HEADERS_TIMEOUT_SECONDS (${headersSeconds}) must be greater than KEEP_ALIVE_TIMEOUT_SECONDS (${keepAliveSeconds})`,
-        );
-    }
-    return {keepAliveTimeoutMs: keepAliveSeconds * 1000, headersTimeoutMs: headersSeconds * 1000};
-}
-
-export function applyHttpServerTimeouts(server: Server, timeouts: HttpServerTimeouts): void {
-    server.keepAliveTimeout = timeouts.keepAliveTimeoutMs;
-    server.headersTimeout = timeouts.headersTimeoutMs;
+export function closeServerGracefully(server: Server, maxWaitMs: number, onClosed: () => void): void {
+    let finished = false;
+    const finish = () => {
+        if (finished) return;
+        finished = true;
+        clearInterval(idleSweep);
+        clearTimeout(deadline);
+        onClosed();
+    };
+    const idleSweep = setInterval(() => server.closeIdleConnections(), 500);
+    const deadline = setTimeout(() => {
+        server.closeAllConnections();
+        finish();
+    }, maxWaitMs);
+    server.close(() => finish());
 }
