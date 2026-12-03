@@ -7,8 +7,7 @@ import {PingMode} from './services/websocket-manager.js';
 
 // Environment variables
 const TIMEOUT_SECONDS = Number.parseInt(process.env.TIMEOUT_SECONDS || '60', 10);
-// Longer than the ALB's 60s idle timeout, so the ALB never reuses a connection the router has just closed
-const KEEP_ALIVE_TIMEOUT_SECONDS = Number.parseInt(process.env.KEEP_ALIVE_TIMEOUT_SECONDS || '65', 10);
+const KEEP_ALIVE_TIMEOUT_SECONDS = Number.parseInt(process.env.KEEP_ALIVE_TIMEOUT_SECONDS || '5', 10);
 
 /**
  * Parses a command line option into a number.
