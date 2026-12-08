@@ -53,7 +53,7 @@ jobs:
     permissions:
       contents: write # upload the zip and publish the release
     env:
-      TAG: ${{ needs.release-please.outputs.tag_name || inputs.tag }}
+      TAG: ${{ inputs.tag || needs.release-please.outputs.tag_name }}
     steps:
       - uses: actions/checkout@v4
         with:
