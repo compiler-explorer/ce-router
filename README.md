@@ -99,6 +99,7 @@ node dist/index.js --env prod --websocket wss://custom.websocket.url
 - `ASYNC_JOBS_BUCKET` is where jobs for asynchronous requests are kept, under `jobs/<environment>/` (default:
   `temp-storage.godbolt.org`, whose lifecycle expires them). The router needs to read and write there
 - `ASYNC_MAX_WAIT_SECONDS` caps how long a `Prefer: respond-async, wait=N` request is held before it gets a 202 (default: 25)
+- `ASYNC_TIMEOUT_SECONDS` is how long a request answered asynchronously may wait for its result (default: 360); synchronous ones wait `TIMEOUT_SECONDS` (default: 60)
 
 ## Releasing
 
