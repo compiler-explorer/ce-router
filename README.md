@@ -44,7 +44,7 @@ Download the latest release archive from [GitHub Releases](../../releases) and e
 ```bash
 # Extract the release archive (its files are at the top level, with no enclosing directory)
 mkdir ce-router && cd ce-router
-unzip ../ce-router-0.12.0.zip
+unzip ../ce-router-<version>.zip
 
 # Start the server (environment is required)
 node index.js --env prod
