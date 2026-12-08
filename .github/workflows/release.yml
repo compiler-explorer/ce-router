@@ -8,12 +8,23 @@
 # so the release must not be published before the zip is attached. That is
 # why it starts as a draft. A release created with GITHUB_TOKEN does not
 # trigger other workflows, so the zip is built here rather than by build.yml.
+#
+# Release Please reports a new release only on the run that creates it. If the
+# package job fails, use "Re-run failed jobs", or dispatch this workflow with
+# the tag, which also packages a release that was cut by hand.
 name: Release
 
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: >-
+          Package and publish this existing release (e.g. a draft whose
+          package job failed and can't be re-run). Leave empty for a normal run.
+        required: false
+        default: ''
 
 permissions: {}
 
@@ -37,16 +48,16 @@ jobs:
 
   package:
     needs: release-please
-    if: ${{ needs.release-please.outputs.release_created }}
+    if: ${{ needs.release-please.outputs.release_created || inputs.tag }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write # upload the zip and publish the release
     env:
-      TAG: ${{ needs.release-please.outputs.tag_name }}
+      TAG: ${{ needs.release-please.outputs.tag_name || inputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.release-please.outputs.tag_name }}
+          ref: ${{ env.TAG }}
 
       - uses: actions/setup-node@v4
         with:

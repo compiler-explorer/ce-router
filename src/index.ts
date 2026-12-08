@@ -55,7 +55,7 @@ const program = new Command();
 program
     .name('ce-router')
     .description('Compiler Explorer Router Service')
-    .version('1.0.0')
+    .version('0.12.0') // x-release-please-version
     .option('-p, --port <port>', 'port to run the server on', '10240')
     .option('-w, --websocket <url>', 'WebSocket server URL')
     .option('--logHost, --log-host <hostname>', 'Hostname for remote logging')
