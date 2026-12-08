@@ -1,0 +1,116 @@
+import {GetObjectCommand, PutObjectCommand} from '@aws-sdk/client-s3';
+import request from 'supertest';
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {JobRecord, JobStore, S3JobStore, asyncWaitSecs} from '../../src/services/async-jobs.js';
+import {CompilationResult} from '../../src/utils/index.js';
+import {mockS3, resetAllMocks} from '../mocks/aws.js';
+import {TestableCompilerExplorerRouter} from '../mocks/testable-router.js';
+
+class MemoryJobStore implements JobStore {
+    readonly records = new Map<string, JobRecord>();
+    async put(jobId: string, record: JobRecord) {
+        this.records.set(jobId, structuredClone(record));
+    }
+    async get(jobId: string) {
+        return this.records.get(jobId) ?? null;
+    }
+}
+
+const result: CompilationResult = {asm: [{text: 'ret'}], code: 0, stdout: [], stderr: []};
+
+describe('Prefer header parsing', () => {
+    it('finds respond-async and its wait', () => {
+        expect(asyncWaitSecs(undefined)).toBeUndefined();
+        expect(asyncWaitSecs('wait=5')).toBeUndefined();
+        expect(asyncWaitSecs('respond-async')).toEqual(Number.POSITIVE_INFINITY);
+        expect(asyncWaitSecs('Respond-Async, wait=20')).toEqual(20);
+        expect(asyncWaitSecs('wait="3", handling=lenient, respond-async; foo=bar')).toEqual(3);
+    });
+});
+
+describe('Asynchronous requests', () => {
+    let store: MemoryJobStore;
+    let router: TestableCompilerExplorerRouter;
+    let finish: ((r: CompilationResult) => void) | undefined;
+
+    beforeEach(async () => {
+        store = new MemoryJobStore();
+        finish = undefined;
+        router = new TestableCompilerExplorerRouter({timeoutSeconds: 5, jobStore: store, asyncMaxWaitSeconds: 0});
+        await router.start();
+        router.getMockResultWaiter().waitForResult = () =>
+            new Promise(resolve => {
+                finish = resolve;
+            });
+    });
+
+    it('answers synchronously, writing nothing, when the work beats the wait', async () => {
+        router = new TestableCompilerExplorerRouter({timeoutSeconds: 5, jobStore: store, asyncMaxWaitSeconds: 5});
+        router.getMockResultWaiter().waitForResult = async () => ({...result});
+        await router.start();
+        await request(router.getApp())
+            .post('/api/compiler/g132/compile')
+            .set('Prefer', 'respond-async, wait=5')
+            .set('Accept', 'application/json')
+            .send({source: 'x'})
+            .expect(200);
+        expect(store.records.size).toBe(0);
+    });
+
+    it('hands out a job, then the response the request would have had', async () => {
+        const accepted = await request(router.getApp())
+            .post('/beta/api/compiler/g132/compile')
+            .set('Prefer', 'respond-async')
+            .send({source: 'x'})
+            .expect(202);
+        expect(accepted.headers['cache-control']).toBe('no-store');
+        expect(accepted.headers['preference-applied']).toBe('respond-async');
+        const location = accepted.headers.location;
+        expect(location).toBe(`/beta/api/job/${accepted.body.jobId}`);
+
+        await request(router.getApp()).get(location).expect(202, {jobId: accepted.body.jobId, state: 'pending'});
+        await vi.waitFor(() => expect(finish).toBeDefined());
+        finish?.({...result});
+        await router.drainJobs();
+        const done = await request(router.getApp()).get(location).expect(200);
+        expect(done.headers['content-type']).toMatch(/text\/plain/);
+        expect(done.text).toContain('ret');
+        expect(done.headers['cache-control']).toBe('no-store');
+    });
+
+    it('reports a job lost once it is well past its deadline', async () => {
+        store.records.set('lost', {state: 'pending', deadline: Date.now() - 60_000});
+        await request(router.getApp()).get('/api/job/lost').expect(500);
+        await request(router.getApp()).get('/api/job/unknown').expect(404);
+    });
+
+    it('ignores the header without a job store', async () => {
+        const plain = new TestableCompilerExplorerRouter({timeoutSeconds: 5});
+        await plain.start();
+        plain.getMockResultWaiter().waitForResult = async () => ({...result});
+        await request(plain.getApp())
+            .post('/api/compiler/g132/compile')
+            .set('Prefer', 'respond-async, wait=0')
+            .send({source: 'x'})
+            .expect(200);
+        await request(plain.getApp()).get('/api/job/anything').expect(404);
+    });
+});
+
+describe('S3 job store', () => {
+    afterEach(() => resetAllMocks());
+
+    it('keeps jobs under its prefix, and treats a missing object as no job', async () => {
+        const store = new S3JobStore('bucket', 'jobs/prod/');
+        mockS3.on(PutObjectCommand).resolves({});
+        await store.put('abc', {state: 'pending', deadline: 1});
+        expect(mockS3.commandCalls(PutObjectCommand)[0].args[0].input).toMatchObject({
+            Bucket: 'bucket',
+            Key: 'jobs/prod/abc.json',
+            Body: '{"state":"pending","deadline":1}',
+        });
+
+        mockS3.on(GetObjectCommand).rejects(Object.assign(new Error('gone'), {name: 'NoSuchKey'}));
+        expect(await store.get('abc')).toBeNull();
+    });
+});

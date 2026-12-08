@@ -33,6 +33,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 Build system ids are passed through to the backend unvalidated: which build systems exist is the backend's business,
 and the router is not deployed in lockstep with it. A queued request names its build system in the `buildSystem` field,
 and also sets the older `isCMake` boolean so that workers predating `buildSystem` keep working.
+- `GET /api/job/:jobId` and `GET /:env/api/job/:jobId` - Collect the result of a request answered asynchronously
+
+Any compile or build request may carry RFC 7240's `Prefer: respond-async, wait=N`. One that isn't finished within the wait
+(capped by `ASYNC_MAX_WAIT_SECONDS`) gets a 202 pointing at its job. The router that took it keeps waiting, then writes the
+response it would have sent to the job store (S3, so any router can answer a poll). The router owns async: the header
+is removed before the request is queued or forwarded. On shutdown, routers finish storing their jobs before exiting.
 - `GET /healthcheck` - Health status including WebSocket connection state
 
 ### WebSocket Integration

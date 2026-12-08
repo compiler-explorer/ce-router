@@ -2,12 +2,14 @@ import {Command} from 'commander';
 import {CompilerExplorerRouter} from './compiler-explorer-router.js';
 import {closeServerGracefully} from './lib/http-server-timeouts.js';
 import {initialiseLogging, logger} from './lib/logger.js';
+import {S3JobStore} from './services/async-jobs.js';
 import {CompilationCache, compilerListUrlFor} from './services/compilation-cache.js';
 import {PingMode} from './services/websocket-manager.js';
 
 // Environment variables
 const TIMEOUT_SECONDS = Number.parseInt(process.env.TIMEOUT_SECONDS || '60', 10);
 // Longer than the ALB's 60s idle timeout, so the ALB never reuses a connection the router has just closed
+const ASYNC_MAX_WAIT_SECONDS = Number.parseInt(process.env.ASYNC_MAX_WAIT_SECONDS || '25', 10);
 const KEEP_ALIVE_TIMEOUT_SECONDS = Number.parseInt(process.env.KEEP_ALIVE_TIMEOUT_SECONDS || '65', 10);
 
 /**
@@ -153,6 +155,12 @@ async function main() {
         websocketUrl: WEBSOCKET_URL,
         pingMode: PING_MODE,
         compilationCache,
+        // The bucket's lifecycle expires these, as it does the SQS overflow objects.
+        jobStore: new S3JobStore(
+            process.env.ASYNC_JOBS_BUCKET || 'temp-storage.godbolt.org',
+            `jobs/${envConfig.environmentName}/`,
+        ),
+        asyncMaxWaitSeconds: ASYNC_MAX_WAIT_SECONDS,
     });
     logger.info(`WebSocket heartbeat ping mode: ${PING_MODE}`);
 
@@ -184,8 +192,11 @@ async function main() {
         }
         shuttingDown = true;
         logger.info(`${signal} received, shutting down gracefully...`);
-        closeServerGracefully(server, (TIMEOUT_SECONDS + 5) * 1000, () => {
+        closeServerGracefully(server, (TIMEOUT_SECONDS + 5) * 1000, async () => {
             logger.info('HTTP server closed');
+            // Jobs answered with a 202 have no connection to keep us up, but their results still need storing. Each
+            // is bounded by TIMEOUT_SECONDS, like any compilation.
+            await router.drainJobs();
             router.stop();
             compilationCache?.stop();
             process.exit(0);

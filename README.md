@@ -96,6 +96,9 @@ node dist/index.js --env prod --websocket wss://custom.websocket.url
 - `COMPILATION_CACHE_CHECK=false` turns the compilation cache check off
 - `COMPILER_LIST_URL` overrides where the compiler list for the cache check (ids and aliases) comes from (default: the environment's
   `/api/compilers` on godbolt.org)
+- `ASYNC_JOBS_BUCKET` is where jobs for asynchronous requests are kept, under `jobs/<environment>/` (default:
+  `temp-storage.godbolt.org`, whose lifecycle expires them). The router needs to read and write there
+- `ASYNC_MAX_WAIT_SECONDS` caps how long a `Prefer: respond-async, wait=N` request is held before it gets a 202 (default: 25)
 
 ## License
 

@@ -3,6 +3,7 @@ import express from 'express';
 import type {Application, Request, Response} from 'express';
 import {logger} from './lib/logger.js';
 import {metricsRegistry} from './lib/metrics.js';
+import {AsyncJobs, JobStore, StoredResponse, asyncWaitSecs, sendApiResponse} from './services/async-jobs.js';
 import type {CompilationCache} from './services/compilation-cache.js';
 import {forwardToEnvironmentUrl} from './services/http-forwarder.js';
 import {ResultWaiter} from './services/result-waiter.js';
@@ -23,6 +24,10 @@ export interface CompilerExplorerRouterConfig {
     websocketOptions?: Partial<WebSocketManagerOptions>;
     /** Checked before a compile request is queued; a hit is answered without queueing. */
     compilationCache?: Pick<CompilationCache, 'lookup'>;
+    /** Where jobs are kept for requests answered asynchronously. Without one, `Prefer: respond-async` is ignored. */
+    jobStore?: JobStore;
+    /** The longest a request may ask us to wait before answering asynchronously. */
+    asyncMaxWaitSeconds?: number;
 }
 
 export interface CompilerRequest extends Request {
@@ -39,10 +44,14 @@ export class CompilerExplorerRouter {
     private resultWaiter: ResultWaiter;
     private timeoutSeconds: number;
     private compilationCache: Pick<CompilationCache, 'lookup'> | undefined;
+    private asyncJobs: AsyncJobs | undefined;
 
     constructor(config: CompilerExplorerRouterConfig = {}, wsManager?: WebSocketManager, resultWaiter?: ResultWaiter) {
         this.timeoutSeconds = config.timeoutSeconds || 60;
         this.compilationCache = config.compilationCache;
+        if (config.jobStore) {
+            this.asyncJobs = new AsyncJobs(config.jobStore, (config.asyncMaxWaitSeconds ?? 25) * 1000);
+        }
         this.app = express();
 
         // Allow dependency injection for testing
@@ -82,7 +91,8 @@ export class CompilerExplorerRouter {
         this.app.use((req, res, next) => {
             res.header('Access-Control-Allow-Origin', '*');
             res.header('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
-            res.header('Access-Control-Allow-Headers', 'Content-Type, Accept, Authorization');
+            res.header('Access-Control-Allow-Headers', 'Content-Type, Accept, Authorization, Prefer');
+            res.header('Access-Control-Expose-Headers', 'Location, Retry-After, Preference-Applied');
 
             if (req.method === 'OPTIONS') {
                 res.sendStatus(200);
@@ -128,31 +138,34 @@ export class CompilerExplorerRouter {
         this.app.post('/admin/clear-cache', (req, res) => this.handleClearCache(req, res));
 
         // Environment-prefixed routes (for beta, staging)
-        this.app.post('/:env/api/compiler/:compilerid/compile', (req: CompilerRequest, res: Response) => {
-            this.handleCompilationRequest(req, res);
-        });
+        this.app.post('/:env/api/compiler/:compilerid/compile', (req: CompilerRequest, res: Response) =>
+            this.handleCompilationRequest(req, res),
+        );
 
-        this.app.post('/:env/api/compiler/:compilerid/build/:buildSystem', (req: CompilerRequest, res: Response) => {
-            this.handleCompilationRequest(req, res, req.params.buildSystem);
-        });
+        this.app.post('/:env/api/compiler/:compilerid/build/:buildSystem', (req: CompilerRequest, res: Response) =>
+            this.handleCompilationRequest(req, res, req.params.buildSystem),
+        );
 
-        this.app.post('/:env/api/compiler/:compilerid/cmake', (req: CompilerRequest, res: Response) => {
-            this.handleCompilationRequest(req, res, CMAKE_BUILD_SYSTEM);
-        });
+        this.app.post('/:env/api/compiler/:compilerid/cmake', (req: CompilerRequest, res: Response) =>
+            this.handleCompilationRequest(req, res, CMAKE_BUILD_SYSTEM),
+        );
 
         // Production routes (no environment prefix)
-        this.app.post('/api/compiler/:compilerid/compile', (req: CompilerRequest, res: Response) => {
-            this.handleCompilationRequest(req, res);
-        });
+        this.app.post('/api/compiler/:compilerid/compile', (req: CompilerRequest, res: Response) =>
+            this.handleCompilationRequest(req, res),
+        );
 
-        this.app.post('/api/compiler/:compilerid/build/:buildSystem', (req: CompilerRequest, res: Response) => {
-            this.handleCompilationRequest(req, res, req.params.buildSystem);
-        });
+        this.app.post('/api/compiler/:compilerid/build/:buildSystem', (req: CompilerRequest, res: Response) =>
+            this.handleCompilationRequest(req, res, req.params.buildSystem),
+        );
 
         // The original, CMake-only spelling of the above. Documented API, so it stays.
-        this.app.post('/api/compiler/:compilerid/cmake', (req: CompilerRequest, res: Response) => {
-            this.handleCompilationRequest(req, res, CMAKE_BUILD_SYSTEM);
-        });
+        this.app.post('/api/compiler/:compilerid/cmake', (req: CompilerRequest, res: Response) =>
+            this.handleCompilationRequest(req, res, CMAKE_BUILD_SYSTEM),
+        );
+
+        this.app.get('/:env/api/job/:jobId', (req, res) => this.handleJobRequest(req, res));
+        this.app.get('/api/job/:jobId', (req, res) => this.handleJobRequest(req, res));
 
         // Add error handler for Express
         this.app.use((err: any, req: Request, res: Response, _next: any) => {
@@ -224,12 +237,34 @@ export class CompilerExplorerRouter {
         }
     }
 
-    /**
-     * Handles a compilation request. `buildSystem` is the build system the project is to be built with, or undefined
-     * for a plain single-file compilation. The id is passed through unvalidated: which build systems exist is the
-     * backend's business, and the router is not deployed in lockstep with it.
-     */
     private async handleCompilationRequest(req: CompilerRequest, res: Response, buildSystem?: string): Promise<void> {
+        const deadline = Date.now() + this.timeoutSeconds * 1000;
+        const waitSecs = this.asyncJobs ? asyncWaitSecs(req.get('Prefer')) : undefined;
+        // Asynchronous answers are the router's business: what it passes the request on to answers synchronously.
+        delete req.headers.prefer;
+        const work = this.compile(req, buildSystem);
+        if (!this.asyncJobs) {
+            sendApiResponse(res, await work);
+            return;
+        }
+        const envPrefix = req.params.env ? `/${req.params.env}` : '';
+        await this.asyncJobs.respond(res, work, waitSecs, jobId => `${envPrefix}/api/job/${jobId}`, deadline);
+    }
+
+    private async handleJobRequest(req: Request, res: Response): Promise<void> {
+        if (!this.asyncJobs) {
+            res.status(404).json({error: 'No such job'});
+            return;
+        }
+        await this.asyncJobs.handleGet(String(req.params.jobId), res);
+    }
+
+    /**
+     * Works out the response to a compilation request. `buildSystem` is the build system the project is to be built
+     * with, or undefined for a plain single-file compilation. The id is passed through unvalidated: which build systems
+     * exist is the backend's business, and the router is not deployed in lockstep with it. Never rejects.
+     */
+    private async compile(req: CompilerRequest, buildSystem?: string): Promise<StoredResponse> {
         try {
             // Generate unique GUID for this request immediately
             const guid = generateGuid();
@@ -261,39 +296,31 @@ export class CompilerExplorerRouter {
                 await new Promise(resolve => setTimeout(resolve, 50));
             } catch (error) {
                 logger.error('Failed to subscribe to WebSocket:', error);
-                const errorResponse = createErrorResponse(
-                    500,
-                    `Failed to setup result subscription: ${(error as Error).message}`,
-                );
-                res.status(errorResponse.statusCode).set(errorResponse.headers).send(errorResponse.body);
-                return;
+                return createErrorResponse(500, `Failed to setup result subscription: ${(error as Error).message}`);
             }
 
             // Determine routing strategy for this compiler
             const routingInfo = await this.getRoutingInfo(compilerid);
 
             if (routingInfo.type === 'url') {
-                await this.handleUrlRouting(res, guid, compilerid, body, buildSystem, headers, routingInfo);
-            } else {
-                await this.handleQueueRouting(
-                    res,
-                    guid,
-                    compilerid,
-                    body,
-                    buildSystem,
-                    headers,
-                    queryStringParameters,
-                    routingInfo,
-                    cachedResult,
-                    // Negotiated by Express rather than by matching the header ourselves, so
-                    // this agrees with the compilation endpoint served directly.
-                    req.accepts(['text', 'json']) === 'json',
-                );
+                return await this.handleUrlRouting(guid, compilerid, body, buildSystem, headers, routingInfo);
             }
+            return await this.handleQueueRouting(
+                guid,
+                compilerid,
+                body,
+                buildSystem,
+                headers,
+                queryStringParameters,
+                routingInfo,
+                cachedResult,
+                // Negotiated by Express rather than by matching the header ourselves, so
+                // this agrees with the compilation endpoint served directly.
+                req.accepts(['text', 'json']) === 'json',
+            );
         } catch (error) {
             logger.error('Unexpected error in compilation handler:', error);
-            const errorResponse = createErrorResponse(500, `Internal server error: ${(error as Error).message}`);
-            res.status(errorResponse.statusCode).set(errorResponse.headers).send(errorResponse.body);
+            return createErrorResponse(500, `Internal server error: ${(error as Error).message}`);
         }
     }
 
@@ -314,14 +341,13 @@ export class CompilerExplorerRouter {
     }
 
     private async handleUrlRouting(
-        res: Response,
         guid: string,
         compilerid: string,
         body: string,
         buildSystem: string | undefined,
         headers: any,
         routingInfo: RoutingInfo,
-    ): Promise<void> {
+    ): Promise<StoredResponse> {
         // Direct URL forwarding - unsubscribe from WebSocket
         await this.resultWaiter.unsubscribe(guid);
 
@@ -347,45 +373,24 @@ export class CompilerExplorerRouter {
                 'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization',
             };
 
-            // Check if response was already sent
-            if (res.headersSent) {
-                logger.error(`Headers already sent for ${compilerid}, cannot send response`);
-                return;
-            }
-
             // Set content-length header explicitly to help proxies
-            const bodyBuffer = Buffer.from(response.body);
-            responseHeaders['content-length'] = bodyBuffer.length.toString();
+            const bodyLength = Buffer.byteLength(response.body);
+            responseHeaders['content-length'] = bodyLength.toString();
 
             // Check if response is too large for some proxies (ALB limit is 1MB)
-            if (bodyBuffer.length > 1000000) {
-                logger.warn(`Response body size ${bodyBuffer.length} bytes exceeds 1MB - may cause ALB issues`);
+            if (bodyLength > 1000000) {
+                logger.warn(`Response body size ${bodyLength} bytes exceeds 1MB - may cause ALB issues`);
             }
 
-            // Send the response
-            try {
-                res.status(response.statusCode).set(responseHeaders).send(bodyBuffer);
-                logger.info(`Successfully forwarded response for ${compilerid} with status ${response.statusCode}`);
-            } catch (sendError) {
-                logger.error(`Error sending response to client: ${(sendError as Error).message}`);
-                throw sendError; // Re-throw to be caught by outer catch
-            }
+            logger.info(`Forwarded response for ${compilerid} with status ${response.statusCode}`);
+            return {statusCode: response.statusCode, headers: responseHeaders, body: response.body, raw: true};
         } catch (error) {
             logger.error('URL forwarding error:', error);
-
-            // Check if response was already sent
-            if (res.headersSent) {
-                logger.error('Headers already sent, cannot send error response');
-                return;
-            }
-
-            const errorResponse = createErrorResponse(502, `Failed to forward request: ${(error as Error).message}`);
-            res.status(errorResponse.statusCode).set(errorResponse.headers).send(errorResponse.body);
+            return createErrorResponse(502, `Failed to forward request: ${(error as Error).message}`);
         }
     }
 
     private async handleQueueRouting(
-        res: Response,
         guid: string,
         compilerid: string,
         body: string,
@@ -395,7 +400,7 @@ export class CompilerExplorerRouter {
         routingInfo: RoutingInfo,
         cachedResult: Promise<CompilationResult | null>,
         wantsJson: boolean,
-    ): Promise<void> {
+    ): Promise<StoredResponse> {
         // Queue-based routing
         const queueUrl = routingInfo.target;
         let resultPromise: Promise<any> | null = null;
@@ -404,9 +409,7 @@ export class CompilerExplorerRouter {
         const cached = await cachedResult;
         if (cached) {
             await this.resultWaiter.unsubscribe(guid);
-            const cachedResponse = createSuccessResponse(cached, filterAnsi, wantsJson);
-            res.status(cachedResponse.statusCode).set(cachedResponse.headers).send(cachedResponse.body);
-            return;
+            return createSuccessResponse(cached, filterAnsi, wantsJson);
         }
 
         try {
@@ -427,29 +430,19 @@ export class CompilerExplorerRouter {
             // Wait for compilation result
             const result = await resultPromise;
 
-            const successResponse = createSuccessResponse(result, filterAnsi, wantsJson);
-            res.status(successResponse.statusCode).set(successResponse.headers).send(successResponse.body);
+            return createSuccessResponse(result, filterAnsi, wantsJson);
         } catch (error) {
             // Handle both SQS errors and compilation result errors
             if (!resultPromise) {
                 logger.error('SQS error:', error);
-                const errorResponse = createErrorResponse(
-                    500,
-                    `Failed to queue compilation request: ${(error as Error).message}`,
-                );
-                res.status(errorResponse.statusCode).set(errorResponse.headers).send(errorResponse.body);
-            } else if ((error as Error).message.includes('No response received')) {
-                logger.error('Timeout waiting for compilation result:', error);
-                const errorResponse = createErrorResponse(408, `Compilation timeout: ${(error as Error).message}`);
-                res.status(errorResponse.statusCode).set(errorResponse.headers).send(errorResponse.body);
-            } else {
-                logger.error('Unexpected error during compilation:', error);
-                const errorResponse = createErrorResponse(
-                    500,
-                    `Failed to complete compilation: ${(error as Error).message}`,
-                );
-                res.status(errorResponse.statusCode).set(errorResponse.headers).send(errorResponse.body);
+                return createErrorResponse(500, `Failed to queue compilation request: ${(error as Error).message}`);
             }
+            if ((error as Error).message.includes('No response received')) {
+                logger.error('Timeout waiting for compilation result:', error);
+                return createErrorResponse(408, `Compilation timeout: ${(error as Error).message}`);
+            }
+            logger.error('Unexpected error during compilation:', error);
+            return createErrorResponse(500, `Failed to complete compilation: ${(error as Error).message}`);
         }
     }
 
@@ -457,6 +450,11 @@ export class CompilerExplorerRouter {
         await this.wsManager.connect();
         logger.info('WebSocket connection established');
         return this.wsManager;
+    }
+
+    /** Resolves once every request this router answered asynchronously has stored its result. */
+    public async drainJobs(): Promise<void> {
+        await this.asyncJobs?.drain();
     }
 
     public stop(): void {
