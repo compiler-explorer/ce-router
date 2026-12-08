@@ -191,13 +191,16 @@ async function main() {
             return;
         }
         shuttingDown = true;
+        const drainDeadline = Date.now() + (TIMEOUT_SECONDS + 10) * 1000;
         logger.info(`${signal} received, shutting down gracefully...`);
         closeServerGracefully(server, (TIMEOUT_SECONDS + 5) * 1000, async () => {
             logger.info('HTTP server closed');
-            // Jobs answered with a 202 have no connection to keep us up, but their results still need storing. Their
-            // compilations are bounded by TIMEOUT_SECONDS, so by now only the S3 writes can remain; don't let a stalled
-            // one hold up shutdown past systemd's stop timeout.
-            await Promise.race([router.drainJobs(), new Promise(resolve => setTimeout(resolve, 10_000))]);
+            // Jobs answered with a 202 have no connection to keep us up, so the server can close long before their
+            // compilations finish. Each is bounded by TIMEOUT_SECONDS from when it arrived, which was before the
+            // shutdown began, so wait that long from then plus time to store the result, and no longer: a stalled S3
+            // write mustn't hold shutdown past systemd's stop timeout.
+            const drainTimeLeft = Math.max(0, drainDeadline - Date.now());
+            await Promise.race([router.drainJobs(), new Promise(resolve => setTimeout(resolve, drainTimeLeft))]);
             router.stop();
             compilationCache?.stop();
             process.exit(0);
