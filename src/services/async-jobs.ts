@@ -159,7 +159,11 @@ export class AsyncJobs {
             // Unknown and expired look the same on purpose.
             sendApiResponse(res, createErrorResponse(404, 'No such job: it may have expired'));
         } else if (record.state === 'done') {
-            sendApiResponse(res, record.response);
+            // A forwarded response may carry the target's own caching headers, which mustn't make a poll cacheable.
+            const headers = Object.fromEntries(
+                Object.entries(record.response.headers).filter(([name]) => name.toLowerCase() !== 'cache-control'),
+            );
+            sendApiResponse(res, {...record.response, headers: {...headers, 'Cache-Control': 'no-store'}});
         } else if (Date.now() > record.deadline + LOST_JOB_GRACE_MS) {
             sendApiResponse(res, createErrorResponse(500, 'The job was lost before it finished; please try again'));
         } else {

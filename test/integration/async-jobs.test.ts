@@ -78,6 +78,15 @@ describe('Asynchronous requests', () => {
         expect(done.headers['cache-control']).toBe('no-store');
     });
 
+    it('never lets a stored response make a poll cacheable', async () => {
+        store.records.set('forwarded', {
+            state: 'done',
+            response: {statusCode: 200, headers: {'cache-control': 'public, max-age=60'}, body: 'ok', raw: true},
+        });
+        const res = await request(router.getApp()).get('/api/job/forwarded').expect(200);
+        expect(res.headers['cache-control']).toBe('no-store');
+    });
+
     it('reports a job lost once it is well past its deadline', async () => {
         store.records.set('lost', {state: 'pending', deadline: Date.now() - 60_000});
         await request(router.getApp()).get('/api/job/lost').expect(500);
