@@ -1,0 +1,85 @@
+# Releases with Release Please. Each push to main updates a release PR that
+# bumps the version and changelog from the conventional-commit titles merged
+# since the last release. Merging that PR tags the release and creates it as a
+# draft, and the package job below builds ce-router-<tag>.zip, attaches it and
+# then publishes the release.
+#
+# Routers download the zip from the latest published release when they boot,
+# so the release must not be published before the zip is attached. That is
+# why it starts as a draft. A release created with GITHUB_TOKEN does not
+# trigger other workflows, so the zip is built here rather than by build.yml.
+name: Release
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # tags and GitHub releases
+      pull-requests: write # the release PR
+      issues: write # release-please labels its PRs
+    outputs:
+      release_created: ${{ steps.release.outputs.release_created }}
+      tag_name: ${{ steps.release.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+
+  package:
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # upload the zip and publish the release
+    env:
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-please.outputs.tag_name }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm run test
+
+      - name: Build project
+        run: npm run build
+
+      - name: Install production dependencies
+        run: |
+          rm -Rf node_modules
+          npm install --no-audit --ignore-scripts --production
+          npm install --no-audit --ignore-scripts --production --cpu arm64
+
+      - name: Create release archive
+        run: |
+          mkdir -p release-temp
+          cp -r dist/* release-temp/
+          cp -r node_modules release-temp/
+          cp package.json package-lock.json release-temp/
+          cd release-temp
+          zip -r "../ce-router-${TAG}.zip" .
+
+      - name: Attach the archive and publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "${TAG}" "ce-router-${TAG}.zip" --clobber
+          gh release edit "${TAG}" --draft=false --latest

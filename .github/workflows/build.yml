@@ -3,8 +3,6 @@ name: Build and Lint
 on:
   push:
   pull_request:
-  release:
-    types: [published]
 
 jobs:
   build:
@@ -34,26 +32,3 @@ jobs:
       
     - name: Build project
       run: npm run build
-
-    - name: Install production dependencies
-      if: github.event_name == 'release'
-      run: |
-        rm -Rf node_modules
-        npm install --no-audit --ignore-scripts --production
-        npm install --no-audit --ignore-scripts --production --cpu arm64
-      
-    - name: Create release archive
-      if: github.event_name == 'release'
-      run: |
-        mkdir -p release-temp
-        cp -r dist/* release-temp/
-        cp -r node_modules release-temp/
-        cp package.json package-lock.json release-temp/
-        cd release-temp
-        zip -r ../ce-router-${{ github.event.release.tag_name }}.zip .
-        
-    - name: Upload release asset
-      if: github.event_name == 'release'
-      uses: softprops/action-gh-release@v2
-      with:
-        files: ./ce-router-${{ github.event.release.tag_name }}.zip
