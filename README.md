@@ -42,9 +42,9 @@ npm run typecheck
 Download the latest release archive from [GitHub Releases](../../releases) and extract it:
 
 ```bash
-# Extract the release archive
-unzip ce-router-v1.0.0.zip
-cd ce-router-v1.0.0
+# Extract the release archive (its files are at the top level, with no enclosing directory)
+mkdir ce-router && cd ce-router
+unzip ../ce-router-<version>.zip
 
 # Start the server (environment is required)
 node index.js --env prod
@@ -99,6 +99,15 @@ node dist/index.js --env prod --websocket wss://custom.websocket.url
 - `ASYNC_JOBS_BUCKET` is where jobs for asynchronous requests are kept, under `jobs/<environment>/` (default:
   `temp-storage.godbolt.org`, whose lifecycle expires them). The router needs to read and write there
 - `ASYNC_MAX_WAIT_SECONDS` caps how long a `Prefer: respond-async, wait=N` request is held before it gets a 202 (default: 25)
+
+## Releasing
+
+Releases are made by [Release Please](https://github.com/googleapis/release-please) from the PR titles merged to `main`.
+
+1. Give the PR a [conventional commit](https://www.conventionalcommits.org/) title, which CI checks: `feat: ...` for a minor release, `fix: ...` for a patch one, or `chore:`, `docs:`, `ci:`, `build:`, `test:` or `refactor:` for no release. Squash-merge it, so the title becomes the commit message. With a merge commit, Release Please sees only the branch's own commit messages, which usually aren't conventional, so the change would be left out of the release.
+2. Release Please then opens (or updates) a release PR that bumps the version in `package.json` and `package-lock.json` and adds the changes to `CHANGELOG.md`. Merge it when you want to release.
+3. Merging the release PR tags the version (with no `v` prefix, e.g. `0.13.0`) and creates the GitHub release as a draft. The [release workflow](.github/workflows/release.yml) then builds `ce-router-<version>.zip`, attaches it and publishes the release.
+4. Routers install the latest published release when they start, so run `ce --env <env> ce-router refresh` from the infra repo to roll it out.
 
 ## License
 
