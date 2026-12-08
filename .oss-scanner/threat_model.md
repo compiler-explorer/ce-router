@@ -8,8 +8,8 @@ balancer sends it only these paths (optionally prefixed with `/beta` or `/stagin
 - `POST /api/compiler/:compilerid/compile`, `.../build/:buildSystem` and `.../cmake`
 - `GET /api/job/:jobId` (results of requests answered asynchronously, `Prefer: respond-async`)
 
-Each request comes from an anonymous user, so its path parameters, headers and body (JSON, plain text, form or raw,
-up to 16 MB) are untrusted. The router looks the compiler up in a DynamoDB routing table, then either puts the
+Each request comes from an anonymous user, so its path parameters, query string, headers and body (JSON, plain text,
+form or raw, up to 16 MB) are untrusted. The query string is passed on to the workers with the request. The router looks the compiler up in a DynamoDB routing table, then either puts the
 request on an SQS queue (large ones overflow to S3) and waits for the result over a WebSocket, or forwards it over
 HTTP to a fixed backend URL from the routing table. It also answers some requests from the workers' compilation
 cache in S3, and stores async job results in S3.
