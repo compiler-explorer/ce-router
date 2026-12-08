@@ -16,6 +16,9 @@ export interface JobStore {
     get(jobId: string): Promise<JobRecord | null>;
 }
 
+// The SDK has no timeout of its own, and a stalled write would otherwise hold a request past the ALB's.
+const S3_TIMEOUT_MS = 10_000;
+
 /** Jobs as S3 objects, so that whichever router a poll reaches can answer it. The bucket's lifecycle expires them. */
 export class S3JobStore implements JobStore {
     constructor(
@@ -31,6 +34,7 @@ export class S3JobStore implements JobStore {
                 Body: JSON.stringify(record),
                 ContentType: 'application/json',
             }),
+            {abortSignal: AbortSignal.timeout(S3_TIMEOUT_MS)},
         );
     }
 
@@ -38,6 +42,7 @@ export class S3JobStore implements JobStore {
         try {
             const object = await s3Client.send(
                 new GetObjectCommand({Bucket: this.bucket, Key: `${this.prefix}${jobId}.json`}),
+                {abortSignal: AbortSignal.timeout(S3_TIMEOUT_MS)},
             );
             return JSON.parse((await object.Body?.transformToString()) ?? '');
         } catch (error) {
