@@ -8,6 +8,9 @@ import {PingMode} from './services/websocket-manager.js';
 
 // Environment variables
 const TIMEOUT_SECONDS = Number.parseInt(process.env.TIMEOUT_SECONDS || '60', 10);
+// Room for a wait in the compilation queue, a build, a benchmark's two minutes in the profile queue and its two-minute
+// run. CE's execqueue.request_deadline_ms must be at least this, so its workers keep resending results until then.
+const ASYNC_TIMEOUT_SECONDS = Number.parseInt(process.env.ASYNC_TIMEOUT_SECONDS || '360', 10);
 // Longer than the ALB's 60s idle timeout, so the ALB never reuses a connection the router has just closed
 const ASYNC_MAX_WAIT_SECONDS = Number.parseInt(process.env.ASYNC_MAX_WAIT_SECONDS || '25', 10);
 const KEEP_ALIVE_TIMEOUT_SECONDS = Number.parseInt(process.env.KEEP_ALIVE_TIMEOUT_SECONDS || '65', 10);
@@ -152,6 +155,7 @@ async function main() {
     // Create the router with configuration
     const router = new CompilerExplorerRouter({
         timeoutSeconds: TIMEOUT_SECONDS,
+        asyncTimeoutSeconds: ASYNC_TIMEOUT_SECONDS,
         websocketUrl: WEBSOCKET_URL,
         pingMode: PING_MODE,
         compilationCache,
@@ -191,12 +195,12 @@ async function main() {
             return;
         }
         shuttingDown = true;
-        const drainDeadline = Date.now() + (TIMEOUT_SECONDS + 10) * 1000;
+        const drainDeadline = Date.now() + (Math.max(TIMEOUT_SECONDS, ASYNC_TIMEOUT_SECONDS) + 10) * 1000;
         logger.info(`${signal} received, shutting down gracefully...`);
         closeServerGracefully(server, (TIMEOUT_SECONDS + 5) * 1000, async () => {
             logger.info('HTTP server closed');
             // Jobs answered with a 202 have no connection to keep us up, so the server can close long before their
-            // compilations finish. Each is bounded by TIMEOUT_SECONDS from when it arrived, which was before the
+            // compilations finish. Each is bounded by ASYNC_TIMEOUT_SECONDS from when it arrived, which was before the
             // shutdown began, so wait that long from then plus time to store the result, and no longer: a stalled S3
             // write mustn't hold shutdown past systemd's stop timeout.
             const drainTimeLeft = Math.max(0, drainDeadline - Date.now());

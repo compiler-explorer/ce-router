@@ -19,6 +19,8 @@ import {
 
 export interface CompilerExplorerRouterConfig {
     timeoutSeconds?: number;
+    /** How long a request answered asynchronously may wait for its result: nobody's connection is held open meanwhile. */
+    asyncTimeoutSeconds?: number;
     websocketUrl?: string;
     pingMode?: PingMode;
     websocketOptions?: Partial<WebSocketManagerOptions>;
@@ -43,11 +45,13 @@ export class CompilerExplorerRouter {
     private wsManager: WebSocketManager;
     private resultWaiter: ResultWaiter;
     private timeoutSeconds: number;
+    private asyncTimeoutSeconds: number;
     private compilationCache: Pick<CompilationCache, 'lookup'> | undefined;
     private asyncJobs: AsyncJobs | undefined;
 
     constructor(config: CompilerExplorerRouterConfig = {}, wsManager?: WebSocketManager, resultWaiter?: ResultWaiter) {
         this.timeoutSeconds = config.timeoutSeconds || 60;
+        this.asyncTimeoutSeconds = config.asyncTimeoutSeconds || this.timeoutSeconds;
         this.compilationCache = config.compilationCache;
         if (config.jobStore) {
             this.asyncJobs = new AsyncJobs(config.jobStore, (config.asyncMaxWaitSeconds ?? 25) * 1000);
@@ -238,11 +242,12 @@ export class CompilerExplorerRouter {
     }
 
     private async handleCompilationRequest(req: CompilerRequest, res: Response, buildSystem?: string): Promise<void> {
-        const deadline = Date.now() + this.timeoutSeconds * 1000;
         const waitSecs = this.asyncJobs ? asyncWaitSecs(req.get('Prefer')) : undefined;
+        const timeoutSeconds = waitSecs === undefined ? this.timeoutSeconds : this.asyncTimeoutSeconds;
+        const deadline = Date.now() + timeoutSeconds * 1000;
         // Asynchronous answers are the router's business: what it passes the request on to answers synchronously.
         delete req.headers.prefer;
-        const work = this.compile(req, buildSystem);
+        const work = this.compile(req, timeoutSeconds, buildSystem);
         if (!this.asyncJobs) {
             sendApiResponse(res, await work);
             return;
@@ -264,7 +269,7 @@ export class CompilerExplorerRouter {
      * with, or undefined for a plain single-file compilation. The id is passed through unvalidated: which build systems
      * exist is the backend's business, and the router is not deployed in lockstep with it. Never rejects.
      */
-    private async compile(req: CompilerRequest, buildSystem?: string): Promise<StoredResponse> {
+    private async compile(req: CompilerRequest, timeoutSeconds: number, buildSystem?: string): Promise<StoredResponse> {
         try {
             // Generate unique GUID for this request immediately
             const guid = generateGuid();
@@ -317,6 +322,7 @@ export class CompilerExplorerRouter {
                 // Negotiated by Express rather than by matching the header ourselves, so
                 // this agrees with the compilation endpoint served directly.
                 req.accepts(['text', 'json']) === 'json',
+                timeoutSeconds,
             );
         } catch (error) {
             logger.error('Unexpected error in compilation handler:', error);
@@ -400,6 +406,7 @@ export class CompilerExplorerRouter {
         routingInfo: RoutingInfo,
         cachedResult: Promise<CompilationResult | null>,
         wantsJson: boolean,
+        timeoutSeconds: number,
     ): Promise<StoredResponse> {
         // Queue-based routing
         const queueUrl = routingInfo.target;
@@ -425,7 +432,7 @@ export class CompilerExplorerRouter {
             );
 
             // Start waiting for result
-            resultPromise = this.resultWaiter.waitForResult(guid, this.timeoutSeconds);
+            resultPromise = this.resultWaiter.waitForResult(guid, timeoutSeconds);
 
             // Wait for compilation result
             const result = await resultPromise;
