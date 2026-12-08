@@ -63,7 +63,9 @@ describe('CompilerExplorerRouter', () => {
 
                 expect(response.headers['access-control-allow-origin']).toBe('*');
                 expect(response.headers['access-control-allow-methods']).toBe('POST, GET, OPTIONS');
-                expect(response.headers['access-control-allow-headers']).toBe('Content-Type, Accept, Authorization');
+                expect(response.headers['access-control-allow-headers']).toBe(
+                    'Content-Type, Accept, Authorization, Prefer',
+                );
             });
 
             it('should return valid JSON response', async () => {
@@ -100,7 +102,9 @@ describe('CompilerExplorerRouter', () => {
 
             expect(response.headers['access-control-allow-origin']).toBe('*');
             expect(response.headers['access-control-allow-methods']).toBe('POST, GET, OPTIONS');
-            expect(response.headers['access-control-allow-headers']).toBe('Content-Type, Accept, Authorization');
+            expect(response.headers['access-control-allow-headers']).toBe(
+                'Content-Type, Accept, Authorization, Prefer',
+            );
         });
 
         it('should handle OPTIONS requests', async () => {
