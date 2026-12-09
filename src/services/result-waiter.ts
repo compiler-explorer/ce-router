@@ -161,6 +161,17 @@ export class ResultWaiter {
         });
     }
 
+    /** Stop waiting for a result that will never come, because its job was never queued. */
+    cancel(guid: string): void {
+        const subscription = this.subscriptions.get(guid);
+        if (subscription) {
+            clearTimeout(subscription.timeout);
+            this.subscriptions.delete(guid);
+            subscription.reject(new Error(`Stopped waiting for GUID: ${guid}`));
+        }
+        this.unsubscribe(guid);
+    }
+
     async unsubscribe(guid: string): Promise<void> {
         try {
             await this.wsManager.unsubscribe(guid);

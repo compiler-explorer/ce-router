@@ -279,6 +279,42 @@ describe('CompilerExplorerRouter', () => {
             });
         });
 
+        describe('Queueing', () => {
+            it('waits for the result before the job is queued', async () => {
+                const order: string[] = [];
+                const waiter = router.getMockResultWaiter();
+                const originalWait = waiter.waitForResult.bind(waiter);
+                waiter.waitForResult = (guid, timeoutSeconds) => {
+                    order.push('wait');
+                    return originalWait(guid, timeoutSeconds);
+                };
+                const routing = router.getMockRoutingService();
+                const originalSend = routing.sendToSqs.bind(routing);
+                routing.sendToSqs = async (...args) => {
+                    order.push('queue');
+                    return originalSend(...args);
+                };
+
+                await request(app).post('/api/compiler/g132/compile').send({source: 'int main() {}'}).expect(200);
+
+                expect(order).toEqual(['wait', 'queue']);
+            });
+
+            it('stops waiting when the job cannot be queued', async () => {
+                router.setRouting('g132', {type: 'queue', target: 'https://sqs.example/fail', environment: 'test'});
+
+                const response = await request(app)
+                    .post('/api/compiler/g132/compile')
+                    .set('Accept', 'application/json')
+                    .send({source: 'int main() {}'})
+                    .expect(500);
+
+                expect(response.body.error).toContain('Failed to queue compilation request');
+                const guid = router.getMockRoutingService().getSentRequests()[0].guid;
+                expect(router.getMockResultWaiter().isSubscribed(guid)).toBe(false);
+            });
+        });
+
         describe('Environment-prefixed routes', () => {
             it.each([
                 ['/beta/api/compiler/g132/compile', undefined],

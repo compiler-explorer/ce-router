@@ -396,7 +396,6 @@ export class CompilerExplorerRouter {
     ): Promise<StoredResponse> {
         // Queue-based routing
         const queueUrl = routingInfo.target;
-        let resultPromise: Promise<any> | null = null;
         const filterAnsi = queryStringParameters.filterAnsi === 'true';
 
         const cached = await cachedResult;
@@ -413,8 +412,12 @@ export class CompilerExplorerRouter {
             return createErrorResponse(500, `Failed to setup result subscription: ${(error as Error).message}`);
         }
 
+        // Waiting starts before the job is queued, so a result that arrives while the queue call is still returning
+        // has somewhere to go.
+        const pendingResult = this.resultWaiter.waitForResult(guid, timeoutSeconds);
+        // It can time out while the queue call is still in flight, before anything awaits it.
+        pendingResult.catch(() => {});
         try {
-            // Send request to SQS queue
             await this.sendToQueue(
                 guid,
                 compilerid,
@@ -424,20 +427,17 @@ export class CompilerExplorerRouter {
                 queryStringParameters,
                 queueUrl,
             );
+        } catch (error) {
+            this.resultWaiter.cancel(guid);
+            logger.error('SQS error:', error);
+            return createErrorResponse(500, `Failed to queue compilation request: ${(error as Error).message}`);
+        }
 
-            // Start waiting for result
-            resultPromise = this.resultWaiter.waitForResult(guid, timeoutSeconds);
-
-            // Wait for compilation result
-            const result = await resultPromise;
+        try {
+            const result = await pendingResult;
 
             return createSuccessResponse(result, filterAnsi, wantsJson);
         } catch (error) {
-            // Handle both SQS errors and compilation result errors
-            if (!resultPromise) {
-                logger.error('SQS error:', error);
-                return createErrorResponse(500, `Failed to queue compilation request: ${(error as Error).message}`);
-            }
             if ((error as Error).message.includes('No response received')) {
                 logger.error('Timeout waiting for compilation result:', error);
                 return createErrorResponse(408, `Compilation timeout: ${(error as Error).message}`);
