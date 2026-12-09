@@ -275,6 +275,43 @@ describe('CompilerExplorerRouter', () => {
                 expect(response.body).toMatchObject({
                     error: expect.stringContaining('Failed to setup result subscription'),
                 });
+                expect(router.getMockRoutingService().getSentRequests()).toEqual([]);
+            });
+        });
+
+        describe('Queueing', () => {
+            it('waits for the result before the job is queued', async () => {
+                const order: string[] = [];
+                const waiter = router.getMockResultWaiter();
+                const originalWait = waiter.waitForResult.bind(waiter);
+                waiter.waitForResult = (guid, timeoutSeconds) => {
+                    order.push('wait');
+                    return originalWait(guid, timeoutSeconds);
+                };
+                const routing = router.getMockRoutingService();
+                const originalSend = routing.sendToSqs.bind(routing);
+                routing.sendToSqs = async (...args) => {
+                    order.push('queue');
+                    return originalSend(...args);
+                };
+
+                await request(app).post('/api/compiler/g132/compile').send({source: 'int main() {}'}).expect(200);
+
+                expect(order).toEqual(['wait', 'queue']);
+            });
+
+            it('stops waiting when the job cannot be queued', async () => {
+                router.setRouting('g132', {type: 'queue', target: 'https://sqs.example/fail', environment: 'test'});
+
+                const response = await request(app)
+                    .post('/api/compiler/g132/compile')
+                    .set('Accept', 'application/json')
+                    .send({source: 'int main() {}'})
+                    .expect(500);
+
+                expect(response.body.error).toContain('Failed to queue compilation request');
+                const guid = router.getMockRoutingService().getSentRequests()[0].guid;
+                expect(router.getMockResultWaiter().isSubscribed(guid)).toBe(false);
             });
         });
 
@@ -314,6 +351,21 @@ describe('CompilerExplorerRouter', () => {
                 // The request will likely fail due to network issues, but we can verify
                 // it's taking the URL routing path by checking it's not a queue-related error
                 expect(response.status).not.toBe(200);
+            });
+
+            it('does not subscribe for a forwarded request', async () => {
+                router.setRouting('url-compiler', {
+                    type: 'url',
+                    target: 'http://127.0.0.1:1',
+                    environment: 'test',
+                });
+                router.setShouldFailSubscribe(true);
+
+                const response = await request(app).post('/api/compiler/url-compiler/compile').send({
+                    source: 'int main() { return 0; }',
+                });
+
+                expect(response.body.error ?? '').not.toContain('Failed to setup result subscription');
             });
         });
 
