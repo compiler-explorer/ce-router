@@ -1,6 +1,6 @@
 import {GetObjectCommand} from '@aws-sdk/client-s3';
 import {logger} from '../lib/logger.js';
-import {CompilationResult} from '../utils/index.js';
+import {CompilationResult, RequestStatus} from '../utils/index.js';
 import {s3Client} from './aws-clients.js';
 import {WebSocketManager} from './websocket-manager.js';
 
@@ -11,6 +11,7 @@ export class ResultWaiter {
             resolve: (result: CompilationResult) => void;
             reject: (error: Error) => void;
             timeout: NodeJS.Timeout;
+            onStatus?: (status: RequestStatus) => void;
         }
     >();
 
@@ -34,6 +35,16 @@ export class ResultWaiter {
             if (message && typeof message === 'object' && message.guid) {
                 const guid = message.guid;
                 const subscription = this.subscriptions.get(guid);
+
+                // Results never have a type; anything that does is not the result, and is not acknowledged either: a
+                // worker only waits for an acknowledgement of its result.
+                if (message.type !== undefined) {
+                    if (message.type === 'status' && subscription?.onStatus) {
+                        const {state, queueDepth} = message;
+                        subscription.onStatus({state, ...(queueDepth !== undefined && {queueDepth})});
+                    }
+                    return;
+                }
 
                 if (subscription) {
                     logger.info(`Received result for GUID: ${guid}`);
@@ -133,7 +144,12 @@ export class ResultWaiter {
         }
     }
 
-    async waitForResult(guid: string, timeoutSeconds: number): Promise<CompilationResult> {
+    /** `onStatus` is called with each status the worker reports before its result, if it was asked for them. */
+    async waitForResult(
+        guid: string,
+        timeoutSeconds: number,
+        onStatus?: (status: RequestStatus) => void,
+    ): Promise<CompilationResult> {
         return new Promise<CompilationResult>((resolve, reject) => {
             // Set up timeout
             const timeout = setTimeout(async () => {
@@ -155,6 +171,7 @@ export class ResultWaiter {
                 resolve,
                 reject,
                 timeout,
+                onStatus,
             });
 
             logger.debug(`Waiting for compilation result for GUID: ${guid}`);

@@ -8,6 +8,8 @@ export class TestableCompilerExplorerRouter extends CompilerExplorerRouter {
     private mockRoutingService: MockRoutingService;
     private mockResultWaiter: MockResultWaiter;
     private mockWsManager: MockWebSocketManager;
+    /** Whether each request queued so far asked for status frames. */
+    readonly queuedWantsStatus: boolean[] = [];
 
     constructor(config: CompilerExplorerRouterConfig = {}, mockWebSocketManager?: WebSocketManager) {
         // Create mock services
@@ -36,7 +38,9 @@ export class TestableCompilerExplorerRouter extends CompilerExplorerRouter {
         headers: Record<string, string | string[]>,
         queryStringParameters: Record<string, string>,
         queueUrl: string,
+        wantsStatus = false,
     ): Promise<void> {
+        this.queuedWantsStatus.push(wantsStatus);
         return this.mockRoutingService.sendToSqs(
             guid,
             compilerid,

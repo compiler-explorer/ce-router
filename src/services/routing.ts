@@ -279,6 +279,7 @@ export function buildQueueMessage(
     buildSystem: string | undefined,
     headers: Record<string, string | string[]>,
     queryStringParameters: Record<string, string>,
+    wantsStatus = false,
 ): Record<string, any> {
     // Parse body based on content type
     const contentType = (headers['content-type'] || headers['Content-Type'] || '') as string;
@@ -317,6 +318,11 @@ export function buildQueueMessage(
     messageBody.files = messageBody.files || [];
     messageBody.executeParameters = messageBody.executeParameters || {};
 
+    // Asks the worker for status frames while the request is under way. Set after the merge, like buildSystem: only a
+    // router that can tell them from the result may ask for them, never the request body.
+    if (wantsStatus) messageBody.wantsStatus = true;
+    else delete messageBody.wantsStatus;
+
     return messageBody;
 }
 
@@ -328,12 +334,21 @@ export async function sendToSqs(
     headers: Record<string, string | string[]>,
     queryStringParameters: Record<string, string>,
     queueUrl: string,
+    wantsStatus = false,
 ): Promise<void> {
     if (!queueUrl) {
         throw new Error('No queue URL available');
     }
 
-    const messageBody = buildQueueMessage(guid, compilerId, body, buildSystem, headers, queryStringParameters);
+    const messageBody = buildQueueMessage(
+        guid,
+        compilerId,
+        body,
+        buildSystem,
+        headers,
+        queryStringParameters,
+        wantsStatus,
+    );
 
     try {
         const messageJson = JSON.stringify(messageBody);

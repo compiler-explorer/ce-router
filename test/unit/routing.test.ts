@@ -3,7 +3,7 @@ import {PutObjectCommand} from '@aws-sdk/client-s3';
 import {SendMessageCommand} from '@aws-sdk/client-sqs';
 import {GetParameterCommand} from '@aws-sdk/client-ssm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {clearRoutingCaches, lookupCompilerRouting, sendToSqs} from '../../src/services/routing.js';
+import {buildQueueMessage, clearRoutingCaches, lookupCompilerRouting, sendToSqs} from '../../src/services/routing.js';
 import {mockDynamoDB, mockS3, mockSQS, mockSSM, resetAllMocks} from '../mocks/aws.js';
 
 describe('Routing Service - S3 Overflow', () => {
@@ -482,5 +482,15 @@ describe('Routing Service - S3 Overflow', () => {
             // Should not throw even if caches are empty
             expect(() => clearRoutingCaches()).not.toThrow();
         });
+    });
+});
+
+describe('Asking a worker for status frames', () => {
+    const headers = {'content-type': 'application/json'};
+
+    it('is only for a router that asked, never for the request body', () => {
+        const body = JSON.stringify({source: 'x', wantsStatus: true});
+        expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}, true).wantsStatus).toBe(true);
+        expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}).wantsStatus).toBeUndefined();
     });
 });

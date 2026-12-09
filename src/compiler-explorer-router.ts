@@ -3,7 +3,14 @@ import express from 'express';
 import type {Application, Request, Response} from 'express';
 import {logger} from './lib/logger.js';
 import {metricsRegistry} from './lib/metrics.js';
-import {AsyncJobs, JobStore, StoredResponse, asyncWaitSecs, sendApiResponse} from './services/async-jobs.js';
+import {
+    AsyncJobs,
+    JobStore,
+    RequestStatusFeed,
+    StoredResponse,
+    asyncWaitSecs,
+    sendApiResponse,
+} from './services/async-jobs.js';
 import type {CompilationCache} from './services/compilation-cache.js';
 import {forwardToEnvironmentUrl} from './services/http-forwarder.js';
 import {ResultWaiter} from './services/result-waiter.js';
@@ -247,13 +254,15 @@ export class CompilerExplorerRouter {
         const deadline = Date.now() + timeoutSeconds * 1000;
         // Asynchronous answers are the router's business: what it passes the request on to answers synchronously.
         delete req.headers.prefer;
-        const work = this.compile(req, timeoutSeconds, buildSystem);
+        // Only an asynchronous request can be told how it is going, through its job's polls.
+        const statuses = waitSecs === undefined ? undefined : new RequestStatusFeed();
+        const work = this.compile(req, timeoutSeconds, buildSystem, statuses);
         if (!this.asyncJobs) {
             sendApiResponse(res, await work);
             return;
         }
         const envPrefix = req.params.env ? `/${req.params.env}` : '';
-        await this.asyncJobs.respond(res, work, waitSecs, jobId => `${envPrefix}/api/job/${jobId}`, deadline);
+        await this.asyncJobs.respond(res, work, waitSecs, jobId => `${envPrefix}/api/job/${jobId}`, deadline, statuses);
     }
 
     private async handleJobRequest(req: Request, res: Response): Promise<void> {
@@ -269,7 +278,12 @@ export class CompilerExplorerRouter {
      * with, or undefined for a plain single-file compilation. The id is passed through unvalidated: which build systems
      * exist is the backend's business, and the router is not deployed in lockstep with it. Never rejects.
      */
-    private async compile(req: CompilerRequest, timeoutSeconds: number, buildSystem?: string): Promise<StoredResponse> {
+    private async compile(
+        req: CompilerRequest,
+        timeoutSeconds: number,
+        buildSystem?: string,
+        statuses?: RequestStatusFeed,
+    ): Promise<StoredResponse> {
         try {
             // Generate unique GUID for this request immediately
             const guid = generateGuid();
@@ -323,6 +337,7 @@ export class CompilerExplorerRouter {
                 // this agrees with the compilation endpoint served directly.
                 req.accepts(['text', 'json']) === 'json',
                 timeoutSeconds,
+                statuses,
             );
         } catch (error) {
             logger.error('Unexpected error in compilation handler:', error);
@@ -342,8 +357,9 @@ export class CompilerExplorerRouter {
         headers: Record<string, string | string[]>,
         queryStringParameters: Record<string, string>,
         queueUrl: string,
+        wantsStatus = false,
     ): Promise<void> {
-        return sendToSqs(guid, compilerid, body, buildSystem, headers, queryStringParameters, queueUrl);
+        return sendToSqs(guid, compilerid, body, buildSystem, headers, queryStringParameters, queueUrl, wantsStatus);
     }
 
     private async handleUrlRouting(
@@ -407,6 +423,7 @@ export class CompilerExplorerRouter {
         cachedResult: Promise<CompilationResult | null>,
         wantsJson: boolean,
         timeoutSeconds: number,
+        statuses: RequestStatusFeed | undefined,
     ): Promise<StoredResponse> {
         // Queue-based routing
         const queueUrl = routingInfo.target;
@@ -429,10 +446,15 @@ export class CompilerExplorerRouter {
                 headers as Record<string, string | string[]>,
                 queryStringParameters,
                 queueUrl,
+                statuses !== undefined,
             );
 
             // Start waiting for result
-            resultPromise = this.resultWaiter.waitForResult(guid, timeoutSeconds);
+            resultPromise = this.resultWaiter.waitForResult(
+                guid,
+                timeoutSeconds,
+                statuses && (s => statuses.update(s)),
+            );
 
             // Wait for compilation result
             const result = await resultPromise;
