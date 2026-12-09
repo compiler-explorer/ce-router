@@ -93,6 +93,28 @@ describe('Asynchronous requests', () => {
         await request(router.getApp()).get('/api/job/unknown').expect(404);
     });
 
+    it('gives asynchronous requests the longer wait for their result', async () => {
+        router = new TestableCompilerExplorerRouter({
+            timeoutSeconds: 5,
+            asyncTimeoutSeconds: 300,
+            jobStore: store,
+            asyncMaxWaitSeconds: 5,
+        });
+        await router.start();
+        const waits: number[] = [];
+        router.getMockResultWaiter().waitForResult = async (_guid: string, timeoutSeconds: number) => {
+            waits.push(timeoutSeconds);
+            return {...result};
+        };
+        await request(router.getApp()).post('/api/compiler/g132/compile').send({source: 'x'}).expect(200);
+        await request(router.getApp())
+            .post('/api/compiler/g132/compile')
+            .set('Prefer', 'respond-async, wait=5')
+            .send({source: 'x'})
+            .expect(200);
+        expect(waits).toEqual([5, 300]);
+    });
+
     it('ignores the header without a job store', async () => {
         const plain = new TestableCompilerExplorerRouter({timeoutSeconds: 5});
         await plain.start();
