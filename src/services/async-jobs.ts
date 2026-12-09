@@ -165,7 +165,8 @@ export class AsyncJobs {
                 'Preference-Applied': 'respond-async',
                 'Cache-Control': 'no-store',
             })
-            .json(pendingBody(jobId, written));
+            // The latest, which may be newer than the one just stored; the write below catches the store up.
+            .json(pendingBody(jobId, statuses?.latest));
 
         // Writes go one at a time, so that a status can never land on top of the result.
         let writes = Promise.resolve();
