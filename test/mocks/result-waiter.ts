@@ -19,6 +19,10 @@ export class MockResultWaiter {
         console.log(`Mock unsubscribed from: ${guid}`);
     }
 
+    cancel(guid: string): void {
+        this.subscriptions.delete(guid);
+    }
+
     async waitForResult(guid: string, timeoutSeconds: number): Promise<CompilationResult> {
         if (this.shouldTimeout) {
             throw new Error(`No response received within ${timeoutSeconds} seconds for GUID: ${guid}`);

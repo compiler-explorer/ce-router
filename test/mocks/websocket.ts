@@ -14,6 +14,8 @@ export class MockWebSocket extends EventEmitter {
 
     readyState: number = this.CONNECTING;
     url: string;
+    // Answer acknowledged subscriptions the way the events relay does.
+    autoAck = true;
 
     send = vi.fn((_data: string | Buffer, callback?: (error?: Error) => void) => {
         if (this.readyState !== this.OPEN) {
@@ -27,6 +29,10 @@ export class MockWebSocket extends EventEmitter {
         // Simulate successful send with async callback
         if (callback) {
             process.nextTick(() => callback());
+        }
+        if (this.autoAck && typeof _data === 'string' && _data.startsWith('subscribe-with-ack: ')) {
+            const topic = _data.substring(20);
+            setTimeout(() => this.emit('message', Buffer.from(`subscribed: ${topic}`)), 0);
         }
     });
 

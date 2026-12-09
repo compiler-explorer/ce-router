@@ -108,6 +108,25 @@ describe('ResultWaiter', () => {
         });
     });
 
+    describe('cancel', () => {
+        it('rejects the wait, clears its timer and unsubscribes', async () => {
+            vi.useFakeTimers();
+            try {
+                const unsubscribeSpy = vi.spyOn(mockWsManager, 'unsubscribe');
+                const waiting = resultWaiter.waitForResult('cancelled-guid', 60);
+                const assertion = expect(waiting).rejects.toThrow('Stopped waiting');
+
+                resultWaiter.cancel('cancelled-guid');
+
+                await assertion;
+                expect(vi.getTimerCount()).toBe(0);
+                expect(unsubscribeSpy).toHaveBeenCalledWith('cancelled-guid');
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+    });
+
     describe('acknowledging retransmissions', () => {
         const guid = 'retransmitted-guid';
         const result = {guid, code: 0, stdout: [], stderr: []};

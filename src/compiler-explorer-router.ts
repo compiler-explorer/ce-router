@@ -296,7 +296,7 @@ export class CompilerExplorerRouter {
             logger.debug('Content-Type:', headers['content-type']);
             logger.info(`Request GUID: ${guid}`);
 
-            // Looked up while the subscription and routing are being set up, so that a miss costs next to nothing.
+            // Looked up while routing is being worked out, so that a miss costs next to nothing.
             // Never rejects.
             const cachedResult: Promise<CompilationResult | null> = this.compilationCache
                 ? this.compilationCache.lookup(
@@ -308,21 +308,11 @@ export class CompilerExplorerRouter {
                   )
                 : Promise.resolve(null);
 
-            // Start WebSocket subscription as early as possible
-            try {
-                await this.resultWaiter.subscribe(guid);
-                // Add small delay to ensure subscription is processed
-                await new Promise(resolve => setTimeout(resolve, 50));
-            } catch (error) {
-                logger.error('Failed to subscribe to WebSocket:', error);
-                return createErrorResponse(500, `Failed to setup result subscription: ${(error as Error).message}`);
-            }
-
             // Determine routing strategy for this compiler
             const routingInfo = await this.getRoutingInfo(compilerid);
 
             if (routingInfo.type === 'url') {
-                return await this.handleUrlRouting(guid, compilerid, body, buildSystem, headers, routingInfo);
+                return await this.handleUrlRouting(compilerid, body, buildSystem, headers, routingInfo);
             }
             return await this.handleQueueRouting(
                 guid,
@@ -363,16 +353,12 @@ export class CompilerExplorerRouter {
     }
 
     private async handleUrlRouting(
-        guid: string,
         compilerid: string,
         body: string,
         buildSystem: string | undefined,
         headers: any,
         routingInfo: RoutingInfo,
     ): Promise<StoredResponse> {
-        // Direct URL forwarding - unsubscribe from WebSocket
-        await this.resultWaiter.unsubscribe(guid);
-
         try {
             logger.debug(`Starting URL forwarding for ${compilerid} to ${routingInfo.target}`);
             const response = await forwardToEnvironmentUrl(
@@ -427,17 +413,32 @@ export class CompilerExplorerRouter {
     ): Promise<StoredResponse> {
         // Queue-based routing
         const queueUrl = routingInfo.target;
-        let resultPromise: Promise<any> | null = null;
         const filterAnsi = queryStringParameters.filterAnsi === 'true';
 
         const cached = await cachedResult;
         if (cached) {
-            await this.resultWaiter.unsubscribe(guid);
             return createSuccessResponse(cached, filterAnsi, wantsJson);
         }
 
+        // Only a queued job needs the subscription. It resolves once the events relay has stored it, so it must
+        // finish before the job is queued, or a fast worker's result could reach the relay first.
         try {
-            // Send request to SQS queue
+            await this.resultWaiter.subscribe(guid);
+        } catch (error) {
+            logger.error('Failed to subscribe to WebSocket:', error);
+            return createErrorResponse(500, `Failed to setup result subscription: ${(error as Error).message}`);
+        }
+
+        // Waiting starts before the job is queued, so a result that arrives while the queue call is still returning
+        // has somewhere to go.
+        const pendingResult = this.resultWaiter.waitForResult(
+            guid,
+            timeoutSeconds,
+            statuses && (status => statuses.update(status)),
+        );
+        // It can time out while the queue call is still in flight, before anything awaits it.
+        pendingResult.catch(() => {});
+        try {
             await this.sendToQueue(
                 guid,
                 compilerid,
@@ -448,24 +449,17 @@ export class CompilerExplorerRouter {
                 queueUrl,
                 statuses !== undefined,
             );
+        } catch (error) {
+            this.resultWaiter.cancel(guid);
+            logger.error('SQS error:', error);
+            return createErrorResponse(500, `Failed to queue compilation request: ${(error as Error).message}`);
+        }
 
-            // Start waiting for result
-            resultPromise = this.resultWaiter.waitForResult(
-                guid,
-                timeoutSeconds,
-                statuses && (s => statuses.update(s)),
-            );
-
-            // Wait for compilation result
-            const result = await resultPromise;
+        try {
+            const result = await pendingResult;
 
             return createSuccessResponse(result, filterAnsi, wantsJson);
         } catch (error) {
-            // Handle both SQS errors and compilation result errors
-            if (!resultPromise) {
-                logger.error('SQS error:', error);
-                return createErrorResponse(500, `Failed to queue compilation request: ${(error as Error).message}`);
-            }
             if ((error as Error).message.includes('No response received')) {
                 logger.error('Timeout waiting for compilation result:', error);
                 return createErrorResponse(408, `Compilation timeout: ${(error as Error).message}`);
