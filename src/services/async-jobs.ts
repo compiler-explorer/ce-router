@@ -2,13 +2,35 @@ import {randomUUID} from 'node:crypto';
 import {GetObjectCommand, PutObjectCommand} from '@aws-sdk/client-s3';
 import type {Response} from 'express';
 import {logger} from '../lib/logger.js';
-import {ApiResponse, createErrorResponse} from '../utils/index.js';
+import {ApiResponse, RequestStatus, createErrorResponse} from '../utils/index.js';
 import {s3Client} from './aws-clients.js';
 
 /** A response kept for a job. `raw` bodies (forwarded from another server) are sent as bytes, exactly as received. */
 export type StoredResponse = ApiResponse & {raw?: boolean};
 
-export type JobRecord = {state: 'pending'; deadline: number} | {state: 'done'; response: StoredResponse};
+export type JobRecord =
+    | {state: 'pending'; deadline: number; status?: RequestStatus}
+    | {state: 'done'; response: StoredResponse};
+
+/** The latest status of a request under way, and who wants to hear of the next one. */
+export class RequestStatusFeed {
+    latest: RequestStatus | undefined;
+    private listener: (() => void) | undefined;
+
+    update(status: RequestStatus): void {
+        this.latest = status;
+        this.listener?.();
+    }
+
+    follow(listener: () => void): void {
+        this.listener = listener;
+    }
+}
+
+/** A job's answer to a poll while it is still pending. */
+function pendingBody(jobId: string, status: RequestStatus | undefined) {
+    return {jobId, state: 'pending', ...(status && {status})};
+}
 
 export interface JobStore {
     put(jobId: string, record: JobRecord): Promise<void>;
@@ -98,13 +120,17 @@ export class AsyncJobs {
         private readonly maxWaitMs: number,
     ) {}
 
-    /** `work` must not reject: every failure is already a response. */
+    /**
+     * `work` must not reject: every failure is already a response. `statuses` reports how the work is getting on; a
+     * job keeps the latest, so that its polls can say.
+     */
     async respond(
         res: Response,
         work: Promise<StoredResponse>,
         waitSecs: number | undefined,
         jobPath: (jobId: string) => string,
         deadline: number,
+        statuses?: RequestStatusFeed,
     ): Promise<void> {
         if (waitSecs === undefined) {
             sendApiResponse(res, await work);
@@ -123,8 +149,9 @@ export class AsyncJobs {
         }
 
         const jobId = randomUUID();
+        let written = statuses?.latest;
         try {
-            await this.store.put(jobId, {state: 'pending', deadline});
+            await this.store.put(jobId, {state: 'pending', deadline, ...(written && {status: written})});
         } catch (error) {
             logger.error(`Failed to store job ${jobId}:`, error);
             sendApiResponse(res, createErrorResponse(500, `Failed to store job: ${(error as Error).message}`));
@@ -138,10 +165,35 @@ export class AsyncJobs {
                 'Preference-Applied': 'respond-async',
                 'Cache-Control': 'no-store',
             })
-            .json({jobId, state: 'pending'});
+            // The latest, which may be newer than the one just stored; the write below catches the store up.
+            .json(pendingBody(jobId, statuses?.latest));
+
+        // Writes go one at a time, so that a status can never land on top of the result.
+        let writes = Promise.resolve();
+        let done = false;
+        const writeStatus = () => {
+            writes = writes.then(async () => {
+                const status = statuses?.latest;
+                if (done || status === written) return;
+                written = status;
+                try {
+                    await this.store.put(jobId, {state: 'pending', deadline, status});
+                } catch (error) {
+                    // The job still answers its polls; they just say less about how it is going.
+                    logger.warn(`Failed to store the status of job ${jobId}:`, error);
+                }
+            });
+        };
+        statuses?.follow(writeStatus);
+        // A status may have arrived while the job was first being stored, so write it now.
+        writeStatus();
 
         const finishing = work
-            .then(finished => this.store.put(jobId, {state: 'done', response: finished}))
+            .then(async finished => {
+                done = true;
+                await writes;
+                await this.store.put(jobId, {state: 'done', response: finished});
+            })
             .catch(error => {
                 // Its polls will report it lost once the deadline has passed.
                 logger.error(`Failed to store the result of job ${jobId}:`, error);
@@ -172,7 +224,7 @@ export class AsyncJobs {
         } else if (Date.now() > record.deadline + LOST_JOB_GRACE_MS) {
             sendApiResponse(res, createErrorResponse(500, 'The job was lost before it finished; please try again'));
         } else {
-            res.status(202).set('Retry-After', '1').json({jobId, state: 'pending'});
+            res.status(202).set('Retry-After', '1').json(pendingBody(jobId, record.status));
         }
     }
 

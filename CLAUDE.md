@@ -39,6 +39,9 @@ Any compile or build request may carry RFC 7240's `Prefer: respond-async, wait=N
 (capped by `ASYNC_MAX_WAIT_SECONDS`) gets a 202 pointing at its job. The router that took it keeps waiting, then writes the
 response it would have sent to the job store (S3, so any router can answer a poll). The router owns async: the header
 is removed before the request is queued or forwarded. On shutdown, routers finish storing their jobs before exiting.
+An asynchronous queued request sets `wantsStatus` on its message, and the worker may then send
+`{guid, type: 'status', state, queueDepth?}` frames before the result (for instance while a benchmark waits for a host).
+A frame with a `type` is never a result and is never acked; the job keeps the latest status and its 202 polls return it.
 - `GET /healthcheck` - Health status including WebSocket connection state
 
 ### WebSocket Integration

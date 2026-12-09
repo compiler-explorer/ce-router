@@ -79,6 +79,15 @@ function isEmpty(value: any): boolean {
     );
 }
 
+/**
+ * How far a request has got, as a worker reports it while the request is under way. Matches Compiler Explorer's
+ * RequestStatus; passed on as it comes, so that states a newer worker adds need no change here.
+ */
+export interface RequestStatus {
+    state: string;
+    queueDepth?: number;
+}
+
 export interface CompilationResult {
     guid?: string;
     s3Key?: string;

@@ -176,4 +176,34 @@ describe('ResultWaiter', () => {
             }
         });
     });
+    describe('status frames', () => {
+        it('are passed on while waiting, and neither end the wait nor get acknowledged', async () => {
+            const ackSpy = vi.spyOn(mockWsManager, 'sendAck');
+            const statuses: any[] = [];
+            const waiting = resultWaiter.waitForResult('g', 5, status => statuses.push(status));
+
+            mockWsManager.simulateMessage({guid: 'g', type: 'status', state: 'waiting-for-host', queueDepth: 4});
+            mockWsManager.simulateMessage({guid: 'g', type: 'something-new'});
+            mockWsManager.simulateMessage({guid: 'g', code: 0});
+
+            await expect(waiting).resolves.toEqual({guid: 'g', code: 0});
+            expect(statuses).toEqual([{state: 'waiting-for-host', queueDepth: 4}]);
+            expect(ackSpy).toHaveBeenCalledTimes(1);
+        });
+
+        it('are not taken for the result by a request that did not ask for them', async () => {
+            const waiting = resultWaiter.waitForResult('g', 5);
+            let settled = false;
+            waiting.then(() => {
+                settled = true;
+            });
+
+            mockWsManager.simulateMessage({guid: 'g', type: 'status', state: 'running'});
+            await new Promise(resolve => setImmediate(resolve));
+            expect(settled).toBe(false);
+
+            mockWsManager.simulateMessage({guid: 'g', code: 0});
+            await expect(waiting).resolves.toEqual({guid: 'g', code: 0});
+        });
+    });
 });

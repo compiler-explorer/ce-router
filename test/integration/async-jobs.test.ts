@@ -115,6 +115,96 @@ describe('Asynchronous requests', () => {
         expect(waits).toEqual([5, 300]);
     });
 
+    it('asks for statuses only for asynchronous requests, and its polls say the latest', async () => {
+        let report: ((status: any) => void) | undefined;
+        router.getMockResultWaiter().waitForResult = (_guid: string, _timeout: number, onStatus?: any) => {
+            report = onStatus;
+            return new Promise(resolve => {
+                finish = resolve;
+            });
+        };
+        const accepted = await request(router.getApp())
+            .post('/api/compiler/g132/compile')
+            .set('Prefer', 'respond-async')
+            .send({source: 'x'})
+            .expect(202);
+        const location = accepted.headers.location;
+        await vi.waitFor(() => expect(report).toBeDefined());
+        expect(router.queuedWantsStatus).toEqual([true]);
+
+        report?.({state: 'waiting-for-host', queueDepth: 3});
+        await vi.waitFor(async () => {
+            const poll = await request(router.getApp()).get(location).expect(202);
+            expect(poll.body.status).toEqual({state: 'waiting-for-host', queueDepth: 3});
+        });
+        report?.({state: 'running'});
+        await vi.waitFor(async () => {
+            const poll = await request(router.getApp()).get(location).expect(202);
+            expect(poll.body.status).toEqual({state: 'running'});
+        });
+
+        finish?.({...result});
+        // Too late: the job is done, and this must not undo that.
+        report?.({state: 'running', queueDepth: 1});
+        await router.drainJobs();
+        await request(router.getApp()).get(location).expect(200);
+
+        router.getMockResultWaiter().waitForResult = async () => ({...result});
+        await request(router.getApp()).post('/api/compiler/g132/compile').send({source: 'x'}).expect(200);
+        expect(router.queuedWantsStatus).toEqual([true, false]);
+    });
+
+    it('puts a status that came before the job was handed out in its first answer', async () => {
+        router = new TestableCompilerExplorerRouter({timeoutSeconds: 5, jobStore: store, asyncMaxWaitSeconds: 1});
+        await router.start();
+        router.getMockResultWaiter().waitForResult = (_guid: string, _timeout: number, onStatus?: any) => {
+            onStatus({state: 'waiting-for-host', queueDepth: 2});
+            return new Promise(resolve => {
+                finish = resolve;
+            });
+        };
+        const accepted = await request(router.getApp())
+            .post('/api/compiler/g132/compile')
+            .set('Prefer', 'respond-async, wait=1')
+            .send({source: 'x'})
+            .expect(202);
+        expect(accepted.body.status).toEqual({state: 'waiting-for-host', queueDepth: 2});
+        await request(router.getApp())
+            .get(accepted.headers.location)
+            .expect(202, {
+                jobId: accepted.body.jobId,
+                state: 'pending',
+                status: {state: 'waiting-for-host', queueDepth: 2},
+            });
+        finish?.({...result});
+        await router.drainJobs();
+    });
+
+    it('still stores the result when storing a status fails', async () => {
+        let report: ((status: any) => void) | undefined;
+        router.getMockResultWaiter().waitForResult = (_guid: string, _timeout: number, onStatus?: any) => {
+            report = onStatus;
+            return new Promise(resolve => {
+                finish = resolve;
+            });
+        };
+        const accepted = await request(router.getApp())
+            .post('/api/compiler/g132/compile')
+            .set('Prefer', 'respond-async')
+            .send({source: 'x'})
+            .expect(202);
+        await vi.waitFor(() => expect(report).toBeDefined());
+        const put = store.put.bind(store);
+        store.put = async (jobId, record) => {
+            if (record.state === 'pending') throw new Error('S3 is having a bad day');
+            return put(jobId, record);
+        };
+        report?.({state: 'running'});
+        finish?.({...result});
+        await router.drainJobs();
+        await request(router.getApp()).get(accepted.headers.location).expect(200);
+    });
+
     it('ignores the header without a job store', async () => {
         const plain = new TestableCompilerExplorerRouter({timeoutSeconds: 5});
         await plain.start();
