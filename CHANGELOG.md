@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.13.0](https://github.com/compiler-explorer/ce-router/compare/0.12.0...0.13.0) (2026-12-09)
+
+
+### Features
+
+* add OSS Scanner build image and threat model ([#27](https://github.com/compiler-explorer/ce-router/issues/27)) ([4f760ab](https://github.com/compiler-explorer/ce-router/commit/4f760abf7eb815a03374ff5aad66d392996ccfcf))
+* wait longer for asynchronous requests ([#28](https://github.com/compiler-explorer/ce-router/issues/28)) ([ff7948b](https://github.com/compiler-explorer/ce-router/commit/ff7948bf45025ae72ebc9c8045b7da48a6e57475))
+
 ## [0.12.0](https://github.com/compiler-explorer/ce-router/compare/0.11.0...0.12.0) (2026-12-08)
 
 
