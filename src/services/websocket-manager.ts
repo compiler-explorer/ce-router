@@ -24,6 +24,7 @@ export interface WebSocketManagerOptions {
     pongTimeout?: number;
     pingMode?: PingMode;
     subscribeWaitMs?: number;
+    subscribeAckTimeoutMs?: number;
 }
 
 export interface PendingSubscription {
@@ -48,6 +49,8 @@ export class WebSocketManager extends EventEmitter {
     private subscriptions = new Set<string>();
     private pendingSubscriptions = new Map<string, number>();
     private subscribeWaitMs: number;
+    private subscribeAckTimeoutMs: number;
+    private ackWaiters = new Map<string, (error?: Error) => void>();
     private connectionWaiters: Array<(error?: Error) => void> = [];
 
     constructor(options: WebSocketManagerOptions) {
@@ -62,6 +65,7 @@ export class WebSocketManager extends EventEmitter {
         // back. It has to stay well inside the router's own request deadline, so a caller
         // still gets an answer rather than being handed a timeout by something upstream.
         this.subscribeWaitMs = options.subscribeWaitMs ?? 10000;
+        this.subscribeAckTimeoutMs = options.subscribeAckTimeoutMs ?? 5000;
     }
 
     connect(): Promise<void> {
@@ -103,6 +107,10 @@ export class WebSocketManager extends EventEmitter {
                 // Any inbound frame proves the connection is alive, so cancel any
                 // pending pong-timeout even if we never see the pong itself.
                 this.recordActivity();
+                if (messageString.startsWith('subscribed: ')) {
+                    this.ackWaiters.get(messageString.substring(12))?.();
+                    return;
+                }
                 try {
                     const message = JSON.parse(messageString);
                     this.emit('message', message);
@@ -187,7 +195,9 @@ export class WebSocketManager extends EventEmitter {
     }
 
     /**
-     * Subscribe, waiting for the socket if it happens to be down.
+     * Subscribe, waiting for the socket if it happens to be down, and resolve once the events
+     * relay acknowledges that it has stored the subscription. The job must not be queued before
+     * then: a result relayed before the subscription is stored finds nobody to deliver it to.
      *
      * Rejecting outright on a closed socket means every request arriving during a reconnect
      * is answered with an immediate 500, which is a poor trade when the caller is willing to
@@ -198,7 +208,15 @@ export class WebSocketManager extends EventEmitter {
         this.pendingSubscriptions.set(topic, Date.now());
         try {
             await this.waitUntilConnected(this.subscribeWaitMs);
-            await this.send(`subscribe: ${topic}`);
+            const acknowledged = this.waitForAck(topic);
+            // It can time out while the send below is still waiting for the socket, before anything awaits it.
+            acknowledged.catch(() => {});
+            try {
+                await this.send(`subscribe-with-ack: ${topic}`);
+            } catch (error) {
+                this.ackWaiters.get(topic)?.(error as Error);
+            }
+            await acknowledged;
         } catch (error) {
             // Undo the bookkeeping: a later reconnect resubscribes whatever is still pending,
             // and this caller has already been given an error and is not listening any more.
@@ -206,6 +224,29 @@ export class WebSocketManager extends EventEmitter {
             this.pendingSubscriptions.delete(topic);
             throw error;
         }
+    }
+
+    /**
+     * The acknowledgement can outlive the socket it was asked for on: a reconnect resubscribes
+     * every pending topic with an acknowledgement, and that answer settles this wait too.
+     */
+    private waitForAck(topic: string): Promise<void> {
+        return new Promise<void>((resolve, reject) => {
+            const waiter = (error?: Error) => {
+                clearTimeout(timer);
+                if (this.ackWaiters.get(topic) === waiter) this.ackWaiters.delete(topic);
+                if (error) reject(error);
+                else resolve();
+            };
+            const timer = setTimeout(
+                () =>
+                    waiter(
+                        new Error(`Subscription to ${topic} not acknowledged within ${this.subscribeAckTimeoutMs}ms`),
+                    ),
+                this.subscribeAckTimeoutMs,
+            );
+            this.ackWaiters.set(topic, waiter);
+        });
     }
 
     private waitUntilConnected(timeoutMs: number): Promise<void> {
@@ -243,6 +284,7 @@ export class WebSocketManager extends EventEmitter {
         this.isClosing = true;
         this.stopPing();
         this.resolveConnectionWaiters(new Error('WebSocket is closing'));
+        for (const waiter of [...this.ackWaiters.values()]) waiter(new Error('WebSocket is closing'));
         this.subscriptions.clear();
         this.pendingSubscriptions.clear();
 
@@ -382,7 +424,8 @@ export class WebSocketManager extends EventEmitter {
             logger.info(`Resubscribing to ${toResubscribe.length} pending subscriptions after reconnection`);
             for (const guid of toResubscribe) {
                 try {
-                    await this.send(`subscribe: ${guid}`);
+                    // Asked with an acknowledgement, which settles a subscribe still waiting for one.
+                    await this.send(`subscribe-with-ack: ${guid}`);
                     logger.debug(`Resubscribed to GUID: ${guid}`);
                 } catch (error) {
                     logger.error(`Failed to resubscribe to GUID ${guid}:`, error);

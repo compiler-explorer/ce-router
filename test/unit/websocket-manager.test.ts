@@ -127,8 +127,8 @@ describe('WebSocketManager', () => {
             const testGuid = 'abc123-def456-ghi789';
             await manager.subscribe(testGuid);
 
-            // Ensure the message is sent as a string in the format: "subscribe: GUID"
-            expect(sendSpy).toHaveBeenCalledWith(`subscribe: ${testGuid}`, expect.any(Function));
+            // Ensure the message is sent as a string in the format: "subscribe-with-ack: GUID"
+            expect(sendSpy).toHaveBeenCalledWith(`subscribe-with-ack: ${testGuid}`, expect.any(Function));
         });
 
         it('should send unsubscribe messages in correct string format', async () => {
@@ -158,7 +158,64 @@ describe('WebSocketManager', () => {
             expect(sentMessage).toBeTypeOf('string');
             expect(sentMessage).not.toMatch(/^\{.*\}$/); // Not JSON object format
             expect(sentMessage).not.toMatch(/^".*"$/); // Not JSON string format
-            expect(sentMessage).toBe(`subscribe: ${testGuid}`);
+            expect(sentMessage).toBe(`subscribe-with-ack: ${testGuid}`);
+        });
+    });
+
+    describe('subscription acknowledgement', () => {
+        it('resolves only once the relay acknowledges the subscription', async () => {
+            await manager.connect();
+            const ws = (manager as any).ws as MockWebSocket;
+            ws.autoAck = false;
+
+            let resolved = false;
+            const subscribed = manager.subscribe('guid-ack').then(() => {
+                resolved = true;
+            });
+            await new Promise(resolve => setTimeout(resolve, 10));
+            ws.simulateMessage('subscribed: some-other-guid');
+            await new Promise(resolve => setTimeout(resolve, 10));
+            expect(resolved).toBe(false);
+
+            ws.simulateMessage('subscribed: guid-ack');
+            await subscribed;
+            expect(resolved).toBe(true);
+        });
+
+        it('fails, and forgets the subscription, when no acknowledgement arrives in time', async () => {
+            manager.close();
+            manager = new WebSocketManager({url: testUrl, subscribeAckTimeoutMs: 20});
+            await manager.connect();
+            ((manager as any).ws as MockWebSocket).autoAck = false;
+
+            await expect(manager.subscribe('guid-silent')).rejects.toThrow('not acknowledged within 20ms');
+            expect(manager.getSubscriptions().has('guid-silent')).toBe(false);
+        });
+
+        it('is settled by the resubscription after a reconnect', async () => {
+            await manager.connect();
+            const first = (manager as any).ws as MockWebSocket;
+            first.autoAck = false;
+
+            const subscribed = manager.subscribe('guid-reconnect');
+            await new Promise(resolve => setTimeout(resolve, 10));
+            first.simulateClose(1006);
+
+            await expect(subscribed).resolves.toBeUndefined();
+            const second = (manager as any).ws as MockWebSocket;
+            expect(second).not.toBe(first);
+            expect(second.send).toHaveBeenCalledWith('subscribe-with-ack: guid-reconnect', expect.any(Function));
+        });
+
+        it('rejects a waiting subscribe when the manager is closed', async () => {
+            await manager.connect();
+            ((manager as any).ws as MockWebSocket).autoAck = false;
+
+            const subscribed = manager.subscribe('guid-closing');
+            await new Promise(resolve => setTimeout(resolve, 10));
+            manager.close();
+
+            await expect(subscribed).rejects.toThrow('WebSocket is closing');
         });
     });
 

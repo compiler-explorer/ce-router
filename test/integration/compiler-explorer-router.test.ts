@@ -275,6 +275,7 @@ describe('CompilerExplorerRouter', () => {
                 expect(response.body).toMatchObject({
                     error: expect.stringContaining('Failed to setup result subscription'),
                 });
+                expect(router.getMockRoutingService().getSentRequests()).toEqual([]);
             });
         });
 
@@ -314,6 +315,21 @@ describe('CompilerExplorerRouter', () => {
                 // The request will likely fail due to network issues, but we can verify
                 // it's taking the URL routing path by checking it's not a queue-related error
                 expect(response.status).not.toBe(200);
+            });
+
+            it('does not subscribe for a forwarded request', async () => {
+                router.setRouting('url-compiler', {
+                    type: 'url',
+                    target: 'http://127.0.0.1:1',
+                    environment: 'test',
+                });
+                router.setShouldFailSubscribe(true);
+
+                const response = await request(app).post('/api/compiler/url-compiler/compile').send({
+                    source: 'int main() { return 0; }',
+                });
+
+                expect(response.body.error ?? '').not.toContain('Failed to setup result subscription');
             });
         });
 
