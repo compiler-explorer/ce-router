@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.14.0](https://github.com/compiler-explorer/ce-router/compare/0.13.0...0.14.0) (2026-12-09)
+
+
+### Features
+
+* keep a request's status in its job while it waits ([#34](https://github.com/compiler-explorer/ce-router/issues/34)) ([9a9c8e4](https://github.com/compiler-explorer/ce-router/commit/9a9c8e4ef9ff1ee98ec9642f24145b3e9f77f46c))
+
+
+### Bug Fixes
+
+* wait for the events relay to acknowledge a subscription before queueing ([#33](https://github.com/compiler-explorer/ce-router/issues/33)) ([553b547](https://github.com/compiler-explorer/ce-router/commit/553b547dc92d1a1f79de0d15cd2704be224930c9))
+
 ## [0.13.0](https://github.com/compiler-explorer/ce-router/compare/0.12.0...0.13.0) (2026-12-09)
 
 
