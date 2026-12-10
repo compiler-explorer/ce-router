@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.1](https://github.com/compiler-explorer/ce-router/compare/0.16.0...0.16.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* queue to another environment's colour, and fetch large results from the worker's cache ([#44](https://github.com/compiler-explorer/ce-router/issues/44)) ([6bd5f8b](https://github.com/compiler-explorer/ce-router/commit/6bd5f8b2c60f60060a3105b680d0647ad728e8b3))
+
 ## [0.16.0](https://github.com/compiler-explorer/ce-router/compare/0.15.1...0.16.0) (2026-12-10)
 
 
