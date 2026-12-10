@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/compiler-explorer/ce-router/compare/0.15.0...0.15.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* answer a malformed request body with 400, not 502 ([#39](https://github.com/compiler-explorer/ce-router/issues/39)) ([8db344e](https://github.com/compiler-explorer/ce-router/commit/8db344ecf67b7a255d3ecab040e9c3df8f0b80bd))
+
 ## [0.15.0](https://github.com/compiler-explorer/ce-router/compare/0.14.0...0.15.0) (2026-12-10)
 
 
