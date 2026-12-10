@@ -422,6 +422,17 @@ describe('CompilerExplorerRouter', () => {
                 expect(response.body).toMatchObject(compilationResult);
                 router.getMockResultWaiter().waitForResult = originalWaitForResult;
             });
+
+            it('answers malformed JSON with 400', async () => {
+                const response = await request(app)
+                    .post('/api/compiler/g132/compile')
+                    .set('Content-Type', 'application/json')
+                    .send('{"source":"int x = 1;\\!"}');
+
+                expect(response.status).toBe(400);
+                expect(response.headers['access-control-allow-origin']).toBe('*');
+                expect(response.body.error).toBeDefined();
+            });
         });
     });
 
