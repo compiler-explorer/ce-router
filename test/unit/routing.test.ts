@@ -328,6 +328,27 @@ describe('Routing Service - S3 Overflow', () => {
             expect(mockSSM.commandCalls(GetParameterCommand).length).toBe(ssmCallsAfterFirst);
         });
 
+        it("should colour another environment's queue by that environment's colour", async () => {
+            mockSSM.on(GetParameterCommand, {Name: '/compiler-explorer/test/active-color'}).resolves({
+                Parameter: {Value: 'blue'},
+            });
+            mockSSM.on(GetParameterCommand, {Name: '/compiler-explorer/winprod/active-color'}).resolves({
+                Parameter: {Value: 'green'},
+            });
+            mockDynamoDB.on(GetItemCommand).resolves({
+                Item: {
+                    compilerId: {S: 'test#vcpp'},
+                    routingType: {S: 'queue'},
+                    queueName: {S: 'winprod-compilation-queue'},
+                    queueEnvironment: {S: 'winprod'},
+                },
+            });
+
+            const routing = await lookupCompilerRouting('vcpp');
+
+            expect(routing.target).toContain('/winprod-compilation-queue-green.fifo');
+        });
+
         it('should keep the last known colour when SSM fails', async () => {
             vi.useFakeTimers();
             mockSSM.on(GetParameterCommand).resolves({Parameter: {Value: 'green'}});

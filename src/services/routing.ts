@@ -6,12 +6,10 @@ import {logger} from '../lib/logger.js';
 import {CMAKE_BUILD_SYSTEM, parseRequestBody} from '../utils/index.js';
 import {dynamoDBClient, s3Client, sqsClient, ssmClient} from './aws-clients.js';
 
-// Cache for active color (with TTL)
-let activeColorCache = {
-    color: null as string | null,
-    timestamp: 0,
-    TTL: 30000, // 30 seconds TTL
-};
+// Each environment's active colour, as last read from SSM. A queue may belong to another environment than the
+// router's own (winprod's, say), and that environment switches colour on its own deploys.
+const ACTIVE_COLOR_TTL_MS = 30_000;
+const activeColorCache = new Map<string, {color: string; timestamp: number}>();
 
 // In-memory cache of routing decisions. Deliberately holds only what the routing table
 // says -- never a value derived from the active colour, which changes on every deploy.
@@ -25,6 +23,8 @@ interface RoutingDecision {
     targetUrl?: string;
     // Absent for queue routing means the environment's own coloured queue.
     queueName?: string;
+    // The environment whose colour picks the queue's colour, when it isn't the router's own.
+    queueEnvironment?: string;
 }
 
 export interface RoutingInfo {
@@ -57,16 +57,15 @@ function getOverflowConfig() {
     };
 }
 
-async function getActiveColor(): Promise<string> {
+async function getActiveColor(environmentName: string): Promise<string> {
     const now = Date.now();
 
-    // Check cache
-    if (activeColorCache.color && now - activeColorCache.timestamp < activeColorCache.TTL) {
-        logger.debug(`Active color cache hit: ${activeColorCache.color}`);
-        return activeColorCache.color;
+    const cached = activeColorCache.get(environmentName);
+    if (cached && now - cached.timestamp < ACTIVE_COLOR_TTL_MS) {
+        logger.debug(`Active color cache hit for ${environmentName}: ${cached.color}`);
+        return cached.color;
     }
 
-    const environmentName = getEnvironmentName();
     const paramName = `/compiler-explorer/${environmentName}/active-color`;
 
     try {
@@ -79,24 +78,18 @@ async function getActiveColor(): Promise<string> {
 
         const color = (response as any).Parameter?.Value || 'blue';
 
-        // Update cache
-        activeColorCache = {
-            color: color,
-            timestamp: now,
-            TTL: activeColorCache.TTL,
-        };
+        activeColorCache.set(environmentName, {color, timestamp: now});
 
-        logger.info(`Active color from SSM: ${color}`);
+        logger.info(`Active color of ${environmentName} from SSM: ${color}`);
         return color;
     } catch (error) {
         // Every request resolves its colour through here, so an SSM problem must not
         // repoint the whole environment at blue. Keep serving the last known colour, and
         // hold it for another TTL rather than re-asking SSM on every compile.
-        const lastKnownColor = activeColorCache.color;
-        if (lastKnownColor) {
+        if (cached) {
             logger.warn('Failed to get active color from SSM, keeping last known value:', error);
-            activeColorCache = {...activeColorCache, timestamp: now};
-            return lastKnownColor;
+            activeColorCache.set(environmentName, {color: cached.color, timestamp: now});
+            return cached.color;
         }
         logger.warn('Failed to get active color from SSM and none is cached, defaulting to blue:', error);
         return 'blue';
@@ -104,7 +97,7 @@ async function getActiveColor(): Promise<string> {
 }
 
 async function getColoredQueueUrl(): Promise<string> {
-    const activeColor = await getActiveColor();
+    const activeColor = await getActiveColor(getEnvironmentName());
     const queueUrl = activeColor === 'green' ? getGreenQueueUrl() : getBlueQueueUrl();
 
     if (!queueUrl) {
@@ -148,7 +141,7 @@ async function resolveRouting(decision: RoutingDecision): Promise<RoutingInfo> {
     }
 
     const queueUrl = decision.queueName
-        ? buildQueueUrl(decision.queueName, await getActiveColor())
+        ? buildQueueUrl(decision.queueName, await getActiveColor(decision.queueEnvironment ?? getEnvironmentName()))
         : await getColoredQueueUrl();
     return {type: 'queue', target: queueUrl, environment: decision.environment};
 }
@@ -169,7 +162,7 @@ function decisionFromItem(compilerId: string, item: Record<string, any> | undefi
     const queueName = item?.routingType?.S === 'url' ? undefined : item?.queueName?.S;
     if (queueName) {
         logger.info(`Compiler ${compilerId} routed to queue: ${queueName}`);
-        return {type: 'queue', queueName, environment};
+        return {type: 'queue', queueName, environment, queueEnvironment: item?.queueEnvironment?.S};
     }
 
     if (item) {
@@ -255,12 +248,7 @@ export async function lookupCompilerRouting(compilerId: string): Promise<Routing
  * them, while the color they are resolved with expires on its own.
  */
 export function clearRoutingCaches(): void {
-    // Clear active color cache
-    activeColorCache = {
-        color: null,
-        timestamp: 0,
-        TTL: activeColorCache.TTL,
-    };
+    activeColorCache.clear();
 
     // Clear routing cache
     routingCache.clear();
