@@ -141,7 +141,7 @@ async function resolveRouting(decision: RoutingDecision): Promise<RoutingInfo> {
     }
 
     const queueUrl = decision.queueName
-        ? buildQueueUrl(decision.queueName, await getActiveColor(decision.queueEnvironment ?? getEnvironmentName()))
+        ? buildQueueUrl(decision.queueName, await getActiveColor(decision.queueEnvironment || getEnvironmentName()))
         : await getColoredQueueUrl();
     return {type: 'queue', target: queueUrl, environment: decision.environment};
 }
