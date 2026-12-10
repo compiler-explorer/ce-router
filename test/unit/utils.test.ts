@@ -146,6 +146,7 @@ describe('Utility functions', () => {
         const mockResult = {
             guid: 'test-guid',
             s3Key: 'test-s3-key',
+            s3Prefix: 'wincache/',
             asm: [{text: 'mov eax, 42'}, {text: 'ret'}],
             code: 0,
             stdout: [{text: 'Compilation successful'}],
@@ -172,6 +173,7 @@ describe('Utility functions', () => {
             const responseBody = JSON.parse(response.body);
             expect(responseBody.guid).toBeUndefined(); // Should be cleaned up
             expect(responseBody.s3Key).toBeUndefined(); // Should be cleaned up
+            expect(responseBody.s3Prefix).toBeUndefined();
             expect(responseBody.asm).toEqual([{text: 'mov eax, 42'}, {text: 'ret'}]);
             expect(responseBody.code).toBe(0);
         });
