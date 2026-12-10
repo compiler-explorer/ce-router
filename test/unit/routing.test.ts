@@ -501,6 +501,16 @@ describe('Asking a worker for status frames', () => {
     });
 });
 
+describe('Telling a worker how long the router waits', () => {
+    const headers = {'content-type': 'application/json'};
+
+    it('is only for the router to say, never the request body', () => {
+        const body = JSON.stringify({source: 'x', resultWaitMs: 999999});
+        expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}, false, 60000).resultWaitMs).toBe(60000);
+        expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}).resultWaitMs).toBeUndefined();
+    });
+});
+
 describe('Queue depth', () => {
     beforeEach(() => {
         resetAllMocks();
