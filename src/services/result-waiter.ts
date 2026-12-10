@@ -110,7 +110,11 @@ export class ResultWaiter {
         this.servedGuids.set(guid, now + ResultWaiter.SERVED_TTL_MS);
     }
 
-    /** `s3Prefix` is where the worker's cache is in the bucket; workers older than it always used cache/. */
+    /**
+     * A worker stores a result that is too large to send over the websocket in its cache, and sends the router the key.
+     * Workers that cache under a different prefix (Windows uses wincache/) send that prefix with the key.
+     * Workers that predate the prefix field all cache under cache/.
+     */
     private async fetchResultFromS3(s3Key: string, s3Prefix: string | undefined): Promise<any> {
         const bucketName = process.env.COMPILATION_RESULTS_BUCKET || 'storage.godbolt.org';
         const prefix = s3Prefix ?? (process.env.COMPILATION_RESULTS_PREFIX || 'cache/');

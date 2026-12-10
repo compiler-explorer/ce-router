@@ -6,8 +6,8 @@ import {logger} from '../lib/logger.js';
 import {CMAKE_BUILD_SYSTEM, parseRequestBody} from '../utils/index.js';
 import {dynamoDBClient, s3Client, sqsClient, ssmClient} from './aws-clients.js';
 
-// Each environment's active colour, as last read from SSM. A queue may belong to another environment than the
-// router's own (winprod's, say), and that environment switches colour on its own deploys.
+// The active colour of each environment, as last read from SSM. A queue may belong to a different environment from
+// the router's own (for example winprod), and that environment changes colour when it is deployed.
 const ACTIVE_COLOR_TTL_MS = 30_000;
 const activeColorCache = new Map<string, {color: string; timestamp: number}>();
 
@@ -23,7 +23,7 @@ interface RoutingDecision {
     targetUrl?: string;
     // Absent for queue routing means the environment's own coloured queue.
     queueName?: string;
-    // The environment whose colour picks the queue's colour, when it isn't the router's own.
+    // The environment that owns the queue, if it isn't the router's own. Its active colour picks the queue's colour.
     queueEnvironment?: string;
 }
 
