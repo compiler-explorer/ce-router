@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/compiler-explorer/ce-router/compare/0.15.1...0.16.0) (2026-12-10)
+
+
+### Features
+
+* tell the worker how long the router waits for a queued result ([#41](https://github.com/compiler-explorer/ce-router/issues/41)) ([de36263](https://github.com/compiler-explorer/ce-router/commit/de36263e1a1979f8866334b9305b17d772863a7f))
+
 ## [0.15.1](https://github.com/compiler-explorer/ce-router/compare/0.15.0...0.15.1) (2026-12-10)
 
 
