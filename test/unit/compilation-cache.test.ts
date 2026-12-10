@@ -9,7 +9,15 @@ import {TestableCompilerExplorerRouter} from '../mocks/testable-router.js';
 const SOURCE = 'int main() { return 42; }';
 const BODY = {source: SOURCE, options: {userArguments: '-O2', filters: {intel: true}}, lang: 'c++'};
 const JSON_HEADERS = {'content-type': 'application/json'};
-const STORED = {code: 0, asm: [{text: 'mov eax, 42'}], stdout: [], stderr: [], okToCache: true, s3Key: 'stale'};
+const STORED = {
+    code: 0,
+    asm: [{text: 'mov eax, 42'}],
+    stdout: [],
+    stderr: [],
+    okToCache: true,
+    s3Key: 'stale',
+    s3Prefix: 'wincache/',
+};
 
 const s3 = new S3Client({region: 'us-east-1'});
 const mockS3 = mockClient(s3);
@@ -35,11 +43,12 @@ describe('CompilationCache', () => {
         compilationCacheCounter.reset();
     });
 
-    it('answers a hit with the stored result, marked as coming from the cache, without an s3Key', async () => {
+    it('answers a hit with the stored result, marked as coming from the cache, without its S3 location', async () => {
         mockS3.on(GetObjectCommand).resolves(storedEntry(STORED));
         const result = await cacheWithCompilers().lookup('g161', JSON.stringify(BODY), undefined, JSON_HEADERS, {});
         expect(result).toMatchObject({code: 0, asm: [{text: 'mov eax, 42'}], retreivedFromCache: true});
         expect(result).not.toHaveProperty('s3Key');
+        expect(result).not.toHaveProperty('s3Prefix');
 
         const key = mockS3.commandCalls(GetObjectCommand)[0].args[0].input.Key;
         expect(key).toMatch(/^cache\/[0-9a-f]{64}$/);
