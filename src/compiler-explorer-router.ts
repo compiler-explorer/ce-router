@@ -1,6 +1,6 @@
 import compression from 'compression';
 import express from 'express';
-import type {Application, Request, Response} from 'express';
+import type {Application, NextFunction, Request, Response} from 'express';
 import {logger} from './lib/logger.js';
 import {metricsRegistry} from './lib/metrics.js';
 import {
@@ -92,12 +92,6 @@ export class CompilerExplorerRouter {
         // relying on a proxy in front of the router to do it.
         this.app.use(compression());
 
-        // Middleware - handle multiple content types
-        this.app.use(express.json({limit: '16mb'}));
-        this.app.use(express.text({limit: '16mb', type: 'text/plain'}));
-        this.app.use(express.urlencoded({extended: true, limit: '16mb'}));
-        this.app.use(express.raw({limit: '16mb', type: 'application/octet-stream'}));
-
         // CORS middleware
         this.app.use((req, res, next) => {
             res.header('Access-Control-Allow-Origin', '*');
@@ -111,6 +105,12 @@ export class CompilerExplorerRouter {
             }
             next();
         });
+
+        // Parse the body after adding the CORS headers, so that a browser can read the 400 for a malformed body.
+        this.app.use(express.json({limit: '16mb'}));
+        this.app.use(express.text({limit: '16mb', type: 'text/plain'}));
+        this.app.use(express.urlencoded({extended: true, limit: '16mb'}));
+        this.app.use(express.raw({limit: '16mb', type: 'application/octet-stream'}));
     }
 
     private setupWebSocketHandlers(): void {
@@ -178,19 +178,22 @@ export class CompilerExplorerRouter {
         this.app.get('/:env/api/job/:jobId', (req, res) => this.handleJobRequest(req, res));
         this.app.get('/api/job/:jobId', (req, res) => this.handleJobRequest(req, res));
 
-        // Add error handler for Express
-        this.app.use((err: any, req: Request, res: Response, _next: any) => {
-            logger.error('Express error handler caught error:', err);
-            logger.error('Error stack:', err.stack);
-            logger.error('Request URL:', req.url);
-            logger.error('Request method:', req.method);
+        // Body parser errors carry a 4xx status, such as 400 for malformed JSON or 413 for an oversized body.
+        // Those are the caller's mistake, so answer with that status. Don't log the error object, because
+        // body-parser attaches the request body to it.
+        this.app.use((err: any, req: Request, res: Response, next: NextFunction) => {
+            // Express's own handler closes the connection when part of the response has already gone out.
+            if (res.headersSent) return next(err);
 
-            if (!res.headersSent) {
-                logger.error('Sending 502 response due to Express error');
-                res.status(502).json({error: 'Internal server error'});
-            } else {
-                logger.error('Headers already sent, cannot send error response');
+            const status = err.status ?? err.statusCode;
+            if (Number.isInteger(status) && status >= 400 && status < 500) {
+                logger.warn(`Rejected ${req.method} ${req.path} with ${status}: ${err.type ?? err.message}`);
+                res.status(status).json({error: err.expose ? err.message : 'Bad request'});
+                return;
             }
+
+            logger.error(`Error handling ${req.method} ${req.path}: ${err.stack ?? err}`);
+            res.status(502).json({error: 'Internal server error'});
         });
     }
 
