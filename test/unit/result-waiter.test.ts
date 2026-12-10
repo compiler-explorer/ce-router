@@ -1,6 +1,8 @@
 import {EventEmitter} from 'node:events';
+import {GetObjectCommand} from '@aws-sdk/client-s3';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {ResultWaiter} from '../../src/services/result-waiter.js';
+import {mockS3} from '../mocks/aws.js';
 
 // Mock WebSocketManager
 class MockWebSocketManager extends EventEmitter {
@@ -105,6 +107,23 @@ describe('ResultWaiter', () => {
 
             // Test passes if no errors are thrown
             expect(true).toBe(true);
+        });
+    });
+
+    describe('large results', () => {
+        it.each([
+            ['where the worker says its cache is', 'wincache/', 'wincache/temp/abc'],
+            ['under cache/ for a worker that does not say', undefined, 'cache/temp/abc'],
+        ])('fetches a large result from %s', async (_name, s3Prefix, expectedKey) => {
+            mockS3.reset();
+            mockS3.on(GetObjectCommand).resolves({Body: {transformToString: async () => '{"code":0}'}} as any);
+            await resultWaiter.subscribe('big');
+            const result = resultWaiter.waitForResult('big', 5);
+
+            mockWsManager.simulateMessage({guid: 'big', s3Key: 'temp/abc', s3Prefix});
+
+            expect(await result).toMatchObject({code: 0});
+            expect(mockS3.commandCalls(GetObjectCommand)[0].args[0].input.Key).toEqual(expectedKey);
         });
     });
 

@@ -91,6 +91,7 @@ export interface RequestStatus {
 export interface CompilationResult {
     guid?: string;
     s3Key?: string;
+    s3Prefix?: string;
     asm?: Array<{text: string}>;
     code?: number;
     stdout?: Array<{text: string}>;
@@ -126,6 +127,7 @@ export function createSuccessResponse(result: CompilationResult, filterAnsi: boo
     // Clean up internal fields
     delete result.guid;
     delete result.s3Key;
+    delete result.s3Prefix;
 
     // The worker rejected the request before compiling it, and sent the body CE's handleApiError
     // answers with when it compiles directly: answer with that, as JSON whatever the caller asked for.

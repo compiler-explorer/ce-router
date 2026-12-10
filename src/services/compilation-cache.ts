@@ -145,6 +145,7 @@ export class CompilationCache {
 
             // As the worker answers a cache hit (BaseCompiler.compile) and then sends it (sendCompilationResultViaWebsocket).
             delete result.s3Key;
+            delete result.s3Prefix;
             result.retreivedFromCache = true;
             result.retreivedFromCacheTime = lookupMs;
             result.okToCache = result.okToCache ?? false;

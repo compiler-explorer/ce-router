@@ -110,9 +110,14 @@ export class ResultWaiter {
         this.servedGuids.set(guid, now + ResultWaiter.SERVED_TTL_MS);
     }
 
-    private async fetchResultFromS3(s3Key: string): Promise<any> {
+    /**
+     * A worker stores a result that is too large to send over the websocket in its cache, and sends the router the key.
+     * Workers that cache under a different prefix (Windows uses wincache/) send that prefix with the key.
+     * Workers that predate the prefix field all cache under cache/.
+     */
+    private async fetchResultFromS3(s3Key: string, s3Prefix: string | undefined): Promise<any> {
         const bucketName = process.env.COMPILATION_RESULTS_BUCKET || 'storage.godbolt.org';
-        const prefix = process.env.COMPILATION_RESULTS_PREFIX || 'cache/';
+        const prefix = s3Prefix ?? (process.env.COMPILATION_RESULTS_PREFIX || 'cache/');
         const fullKey = `${prefix}${s3Key}`;
 
         logger.info(`Fetching large compilation result from S3: ${bucketName}/${fullKey}`);
@@ -230,7 +235,7 @@ export class ResultWaiter {
 
         // This appears to be a lightweight message - fetch complete result from S3
         try {
-            const s3Content = await this.fetchResultFromS3(message.s3Key);
+            const s3Content = await this.fetchResultFromS3(message.s3Key, message.s3Prefix);
 
             return {
                 ...s3Content,

@@ -86,7 +86,7 @@ The service supports two routing methods:
 ### URL-based Routing
 - Direct HTTP forwarding to specific target URLs
 - Configured via DynamoDB routing table
-- Used for specialized compilers (e.g., GPU compilers)
+- Used for compilers of environments that take no queued work (see `ENVIRONMENT_ROUTING_CONFIG` in infra's `bin/lib/compiler_routing.py`)
 - Handles HTTP header normalization to prevent protocol violations
 
 ### Important Notes
