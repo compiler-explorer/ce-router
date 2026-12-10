@@ -466,6 +466,9 @@ export class CompilerExplorerRouter {
                 queryStringParameters,
                 queueUrl,
                 statuses !== undefined,
+                // The worker counts this from the message's SentTimestamp, a little after the wait above started, so
+                // it may keep a result a moment longer than anyone listens. Never shorter, which would drop a result
+                // someone is still waiting for.
                 timeoutSeconds * 1000,
             );
         } catch (error) {
