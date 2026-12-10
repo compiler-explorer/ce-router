@@ -14,7 +14,7 @@ import {
 import type {CompilationCache} from './services/compilation-cache.js';
 import {forwardToEnvironmentUrl} from './services/http-forwarder.js';
 import {ResultWaiter} from './services/result-waiter.js';
-import {RoutingInfo, clearRoutingCaches, lookupCompilerRouting, sendToSqs} from './services/routing.js';
+import {RoutingInfo, clearRoutingCaches, getQueueDepth, lookupCompilerRouting, sendToSqs} from './services/routing.js';
 import {PingMode, WebSocketManager, WebSocketManagerOptions} from './services/websocket-manager.js';
 import {
     CMAKE_BUILD_SYSTEM,
@@ -420,6 +420,10 @@ export class CompilerExplorerRouter {
             return createSuccessResponse(cached, filterAnsi, wantsJson);
         }
 
+        // Asked for alongside the subscription so that it is ready by the time the request is queued.
+        const depth = statuses && this.queueDepth(queueUrl);
+        depth?.catch(() => {});
+
         // Only a queued job needs the subscription. It resolves once the events relay has stored it, so it must
         // finish before the job is queued, or a fast worker's result could reach the relay first.
         try {
@@ -454,6 +458,7 @@ export class CompilerExplorerRouter {
             logger.error('SQS error:', error);
             return createErrorResponse(500, `Failed to queue compilation request: ${(error as Error).message}`);
         }
+        if (statuses && depth) this.reportQueued(statuses, depth);
 
         try {
             const result = await pendingResult;
@@ -467,6 +472,23 @@ export class CompilerExplorerRouter {
             logger.error('Unexpected error during compilation:', error);
             return createErrorResponse(500, `Failed to complete compilation: ${(error as Error).message}`);
         }
+    }
+
+    /** How many requests are waiting in a compilation queue. */
+    protected queueDepth(queueUrl: string): Promise<number> {
+        return getQueueDepth(queueUrl);
+    }
+
+    /** Says the request is queued, unless the worker has already said it took it. */
+    private reportQueued(statuses: RequestStatusFeed, depth: Promise<number>): void {
+        depth.then(
+            queueDepth => {
+                if (!statuses.latest) statuses.update({state: 'queued', queueDepth});
+            },
+            () => {
+                if (!statuses.latest) statuses.update({state: 'queued'});
+            },
+        );
     }
 
     public async start(): Promise<WebSocketManager> {

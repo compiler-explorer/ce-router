@@ -1,9 +1,15 @@
 import {GetItemCommand} from '@aws-sdk/client-dynamodb';
 import {PutObjectCommand} from '@aws-sdk/client-s3';
-import {SendMessageCommand} from '@aws-sdk/client-sqs';
+import {GetQueueAttributesCommand, SendMessageCommand} from '@aws-sdk/client-sqs';
 import {GetParameterCommand} from '@aws-sdk/client-ssm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {buildQueueMessage, clearRoutingCaches, lookupCompilerRouting, sendToSqs} from '../../src/services/routing.js';
+import {
+    buildQueueMessage,
+    clearRoutingCaches,
+    getQueueDepth,
+    lookupCompilerRouting,
+    sendToSqs,
+} from '../../src/services/routing.js';
 import {mockDynamoDB, mockS3, mockSQS, mockSSM, resetAllMocks} from '../mocks/aws.js';
 
 describe('Routing Service - S3 Overflow', () => {
@@ -492,5 +498,30 @@ describe('Asking a worker for status frames', () => {
         const body = JSON.stringify({source: 'x', wantsStatus: true});
         expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}, true).wantsStatus).toBe(true);
         expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}).wantsStatus).toBeUndefined();
+    });
+});
+
+describe('Queue depth', () => {
+    beforeEach(() => {
+        resetAllMocks();
+        clearRoutingCaches();
+    });
+
+    it('asks SQS once a while for each queue, whether or not the count works', async () => {
+        vi.useFakeTimers();
+        try {
+            mockSQS
+                .on(GetQueueAttributesCommand)
+                .rejectsOnce(new Error('throttled'))
+                .resolves({Attributes: {ApproximateNumberOfMessages: '5'}});
+            await expect(getQueueDepth('q')).rejects.toThrow('throttled');
+            await expect(getQueueDepth('q')).rejects.toThrow('throttled');
+            vi.advanceTimersByTime(2000);
+            expect(await getQueueDepth('q')).toBe(5);
+            expect(await getQueueDepth('q')).toBe(5);
+            expect(mockSQS.commandCalls(GetQueueAttributesCommand)).toHaveLength(2);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

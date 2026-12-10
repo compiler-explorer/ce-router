@@ -42,6 +42,8 @@ is removed before the request is queued or forwarded. On shutdown, routers finis
 An asynchronous queued request sets `wantsStatus` on its message, and the worker may then send
 `{guid, type: 'status', state, queueDepth?}` frames before the result (for instance while a benchmark waits for a host).
 A frame with a `type` is never a result and is never acked; the job keeps the latest status and its 202 polls return it.
+Once it has queued such a request the router itself reports `{state: 'queued', queueDepth}`, the depth read from SQS at
+most every 2 s per queue, unless the worker has already sent a status.
 - `GET /healthcheck` - Health status including WebSocket connection state
 
 ### WebSocket Integration
