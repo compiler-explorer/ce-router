@@ -351,8 +351,19 @@ export class CompilerExplorerRouter {
         queryStringParameters: Record<string, string>,
         queueUrl: string,
         wantsStatus = false,
+        resultWaitMs?: number,
     ): Promise<void> {
-        return sendToSqs(guid, compilerid, body, buildSystem, headers, queryStringParameters, queueUrl, wantsStatus);
+        return sendToSqs(
+            guid,
+            compilerid,
+            body,
+            buildSystem,
+            headers,
+            queryStringParameters,
+            queueUrl,
+            wantsStatus,
+            resultWaitMs,
+        );
     }
 
     private async handleUrlRouting(
@@ -455,6 +466,7 @@ export class CompilerExplorerRouter {
                 queryStringParameters,
                 queueUrl,
                 statuses !== undefined,
+                timeoutSeconds * 1000,
             );
         } catch (error) {
             this.resultWaiter.cancel(guid);

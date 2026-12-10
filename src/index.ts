@@ -8,8 +8,8 @@ import {PingMode} from './services/websocket-manager.js';
 
 // Environment variables
 const TIMEOUT_SECONDS = Number.parseInt(process.env.TIMEOUT_SECONDS || '60', 10);
-// Room for a wait in the compilation queue, a build, and a benchmark's queue allowance and run. CE's
-// execqueue.request_deadline_ms must be at least this, so its workers keep resending results until then.
+// Room for a wait in the compilation queue, a build, and a benchmark's queue allowance and run. Each queued request
+// tells its worker how long the router waits for it (resultWaitMs), so workers stop resending a result after that.
 const ASYNC_TIMEOUT_SECONDS = Number.parseInt(process.env.ASYNC_TIMEOUT_SECONDS || '360', 10);
 // Longer than the ALB's 60s idle timeout, so the ALB never reuses a connection the router has just closed
 const ASYNC_MAX_WAIT_SECONDS = Number.parseInt(process.env.ASYNC_MAX_WAIT_SECONDS || '25', 10);

@@ -281,6 +281,7 @@ export function buildQueueMessage(
     headers: Record<string, string | string[]>,
     queryStringParameters: Record<string, string>,
     wantsStatus = false,
+    resultWaitMs?: number,
 ): Record<string, any> {
     // Parse body based on content type
     const contentType = (headers['content-type'] || headers['Content-Type'] || '') as string;
@@ -324,6 +325,11 @@ export function buildQueueMessage(
     if (wantsStatus) messageBody.wantsStatus = true;
     else delete messageBody.wantsStatus;
 
+    // How long the router waits for the result, from when it queues the request, so that the worker knows when its
+    // result can no longer reach anyone. Set after the merge for the same reason.
+    if (resultWaitMs === undefined) delete messageBody.resultWaitMs;
+    else messageBody.resultWaitMs = resultWaitMs;
+
     return messageBody;
 }
 
@@ -336,6 +342,7 @@ export async function sendToSqs(
     queryStringParameters: Record<string, string>,
     queueUrl: string,
     wantsStatus = false,
+    resultWaitMs?: number,
 ): Promise<void> {
     if (!queueUrl) {
         throw new Error('No queue URL available');
@@ -349,6 +356,7 @@ export async function sendToSqs(
         headers,
         queryStringParameters,
         wantsStatus,
+        resultWaitMs,
     );
 
     try {

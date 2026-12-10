@@ -97,7 +97,7 @@ describe('Asynchronous requests', () => {
         await request(router.getApp()).get('/api/job/unknown').expect(404);
     });
 
-    it('gives asynchronous requests the longer wait for their result', async () => {
+    it('gives asynchronous requests the longer wait for their result, and tells the worker', async () => {
         router = new TestableCompilerExplorerRouter({
             timeoutSeconds: 5,
             asyncTimeoutSeconds: 300,
@@ -117,6 +117,7 @@ describe('Asynchronous requests', () => {
             .send({source: 'x'})
             .expect(200);
         expect(waits).toEqual([5, 300]);
+        expect(router.queuedResultWaitMs).toEqual([5000, 300000]);
     });
 
     it('asks for statuses only for asynchronous requests, and its polls say the latest', async () => {
