@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/compiler-explorer/ce-router/compare/0.14.0...0.15.0) (2026-12-10)
+
+
+### Features
+
+* say an asynchronous request is queued, and how deep its queue is ([#36](https://github.com/compiler-explorer/ce-router/issues/36)) ([f81a8c4](https://github.com/compiler-explorer/ce-router/commit/f81a8c449d6973951e1b7662668f2495c25f3cad))
+
 ## [0.14.0](https://github.com/compiler-explorer/ce-router/compare/0.13.0...0.14.0) (2026-12-09)
 
 
