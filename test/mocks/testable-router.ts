@@ -52,6 +52,13 @@ export class TestableCompilerExplorerRouter extends CompilerExplorerRouter {
         );
     }
 
+    /** What the compilation queue's depth reads as; a rejection makes the count fail. */
+    queueDepthResult: Promise<number> = Promise.resolve(0);
+
+    protected queueDepth(_queueUrl: string): Promise<number> {
+        return this.queueDepthResult;
+    }
+
     // Test helper methods
     public setRouting(compilerid: string, routingInfo: RoutingInfo): void {
         this.mockRoutingService.setRouting(compilerid, routingInfo);

@@ -68,7 +68,11 @@ describe('Asynchronous requests', () => {
         const location = accepted.headers.location;
         expect(location).toBe(`/beta/api/job/${accepted.body.jobId}`);
 
-        await request(router.getApp()).get(location).expect(202, {jobId: accepted.body.jobId, state: 'pending'});
+        await vi.waitFor(() =>
+            request(router.getApp())
+                .get(location)
+                .expect(202, {jobId: accepted.body.jobId, state: 'pending', status: {state: 'queued', queueDepth: 0}}),
+        );
         await vi.waitFor(() => expect(finish).toBeDefined());
         finish?.({...result});
         await router.drainJobs();
@@ -152,6 +156,79 @@ describe('Asynchronous requests', () => {
         router.getMockResultWaiter().waitForResult = async () => ({...result});
         await request(router.getApp()).post('/api/compiler/g132/compile').send({source: 'x'}).expect(200);
         expect(router.queuedWantsStatus).toEqual([true, false]);
+    });
+
+    it('says a queued request is queued, how deep the queue is, and then what the worker says', async () => {
+        let report: ((status: any) => void) | undefined;
+        router.getMockResultWaiter().waitForResult = (_guid: string, _timeout: number, onStatus?: any) => {
+            report = onStatus;
+            return new Promise(resolve => {
+                finish = resolve;
+            });
+        };
+        router.queueDepthResult = Promise.resolve(4);
+        const accepted = await request(router.getApp())
+            .post('/api/compiler/g132/compile')
+            .set('Prefer', 'respond-async')
+            .send({source: 'x'})
+            .expect(202);
+        const location = accepted.headers.location;
+        await vi.waitFor(async () => {
+            const poll = await request(router.getApp()).get(location).expect(202);
+            expect(poll.body.status).toEqual({state: 'queued', queueDepth: 4});
+        });
+        report?.({state: 'compiling'});
+        await vi.waitFor(async () => {
+            const poll = await request(router.getApp()).get(location).expect(202);
+            expect(poll.body.status).toEqual({state: 'compiling'});
+        });
+        finish?.({...result});
+        await router.drainJobs();
+    });
+
+    it('still says a request is queued when the queue cannot be counted, but never after the worker has spoken', async () => {
+        router.queueDepthResult = Promise.reject(new Error('SQS is having a bad day'));
+        router.queueDepthResult.catch(() => {});
+        const accepted = await request(router.getApp())
+            .post('/api/compiler/g132/compile')
+            .set('Prefer', 'respond-async')
+            .send({source: 'x'})
+            .expect(202);
+        await vi.waitFor(async () => {
+            const poll = await request(router.getApp()).get(accepted.headers.location).expect(202);
+            expect(poll.body.status).toEqual({state: 'queued'});
+        });
+        finish?.({...result});
+        await router.drainJobs();
+
+        let resolveDepth: ((depth: number) => void) | undefined;
+        router.queueDepthResult = new Promise(resolve => {
+            resolveDepth = resolve;
+        });
+        let report: ((status: any) => void) | undefined;
+        router.getMockResultWaiter().waitForResult = (_guid: string, _timeout: number, onStatus?: any) => {
+            report = onStatus;
+            return new Promise(resolve => {
+                finish = resolve;
+            });
+        };
+        const second = await request(router.getApp())
+            .post('/api/compiler/g132/compile')
+            .set('Prefer', 'respond-async')
+            .send({source: 'x'})
+            .expect(202);
+        await vi.waitFor(() => expect(report).toBeDefined());
+        report?.({state: 'compiling'});
+        resolveDepth?.(7);
+        await vi.waitFor(async () => {
+            const poll = await request(router.getApp()).get(second.headers.location).expect(202);
+            expect(poll.body.status).toEqual({state: 'compiling'});
+        });
+        await new Promise(resolve => setTimeout(resolve, 20));
+        const poll = await request(router.getApp()).get(second.headers.location).expect(202);
+        expect(poll.body.status).toEqual({state: 'compiling'});
+        finish?.({...result});
+        await router.drainJobs();
     });
 
     it('puts a status that came before the job was handed out in its first answer', async () => {

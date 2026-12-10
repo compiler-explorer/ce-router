@@ -1,6 +1,6 @@
 import {GetItemCommand} from '@aws-sdk/client-dynamodb';
 import {PutObjectCommand} from '@aws-sdk/client-s3';
-import {SendMessageCommand} from '@aws-sdk/client-sqs';
+import {GetQueueAttributesCommand, SendMessageCommand} from '@aws-sdk/client-sqs';
 import {GetParameterCommand} from '@aws-sdk/client-ssm';
 import {logger} from '../lib/logger.js';
 import {CMAKE_BUILD_SYSTEM, parseRequestBody} from '../utils/index.js';
@@ -264,6 +264,7 @@ export function clearRoutingCaches(): void {
 
     // Clear routing cache
     routingCache.clear();
+    queueDepths.clear();
 
     logger.info('Routing caches cleared: active color cache and compiler routing cache');
 }
@@ -418,4 +419,26 @@ export async function sendToSqs(
         logger.error(`Failed to send message to SQS (${queueUrl}):`, error);
         throw new Error(`Failed to send message to SQS (${queueUrl}): ${(error as Error).message}`);
     }
+}
+
+/** How long a queue's depth is reused for, so that busy routers don't ask SQS for it on every request. */
+const QUEUE_DEPTH_MAX_AGE_MS = 2000;
+const queueDepths = new Map<string, {at: number; depth: Promise<number>}>();
+
+/**
+ * How many requests are waiting in a queue, as SQS last counted it; at most QUEUE_DEPTH_MAX_AGE_MS old. A failed count
+ * is kept as long, so that SQS trouble costs one call and one warning per queue every QUEUE_DEPTH_MAX_AGE_MS.
+ */
+export function getQueueDepth(queueUrl: string): Promise<number> {
+    const now = Date.now();
+    const cached = queueDepths.get(queueUrl);
+    if (cached && now - cached.at < QUEUE_DEPTH_MAX_AGE_MS) return cached.depth;
+    const depth = sqsClient
+        .send(new GetQueueAttributesCommand({QueueUrl: queueUrl, AttributeNames: ['ApproximateNumberOfMessages']}), {
+            abortSignal: AbortSignal.timeout(QUEUE_DEPTH_MAX_AGE_MS),
+        })
+        .then(response => Number(response.Attributes?.ApproximateNumberOfMessages ?? 0));
+    depth.catch(error => logger.warn(`Failed to count the requests in ${queueUrl}:`, error));
+    queueDepths.set(queueUrl, {at: now, depth});
+    return depth;
 }
