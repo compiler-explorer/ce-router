@@ -1,7 +1,7 @@
 # Build image for Anthropic's OSS Scanner (https://github.com/anthropics/oss-scanner).
 # The scanner builds this with the repository as the build context and then runs it with no network,
 # so everything needed to build and test the router is fetched here.
-FROM node:22-bookworm
+FROM node:26-bookworm
 
 COPY . /src
 WORKDIR /src
