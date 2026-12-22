@@ -156,7 +156,8 @@ export class CompilationCache {
         } catch (error) {
             if (error instanceof NoSuchKey) {
                 compilationCacheCounter.inc({result: 'miss', reason: ''});
-                logger.info(`Compilation cache miss for ${compilerId}: ${hash}`);
+                const lookupMs = performance.now() - start;
+                logger.info(`Compilation cache miss for ${compilerId}: ${hash} in ${lookupMs.toFixed(0)}ms`);
             } else {
                 compilationCacheCounter.inc({result: 'error', reason: 'lookup'});
                 logger.warn(`Compilation cache lookup failed for ${compilerId} (${hash}):`, error);

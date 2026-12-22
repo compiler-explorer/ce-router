@@ -3,6 +3,7 @@ import {PutObjectCommand} from '@aws-sdk/client-s3';
 import {GetQueueAttributesCommand, SendMessageCommand} from '@aws-sdk/client-sqs';
 import {GetParameterCommand} from '@aws-sdk/client-ssm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {withRequestId} from '../../src/lib/logger.js';
 import {
     buildQueueMessage,
     clearRoutingCaches,
@@ -529,6 +530,17 @@ describe('Telling a worker how long the router waits', () => {
         const body = JSON.stringify({source: 'x', resultWaitMs: 999999});
         expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}, false, 60000).resultWaitMs).toBe(60000);
         expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}).resultWaitMs).toBeUndefined();
+    });
+});
+
+describe('Telling a worker the request id', () => {
+    const headers = {'content-type': 'application/json'};
+
+    it('is only for the router to say, never the request body', () => {
+        const body = JSON.stringify({source: 'x', requestId: 'from-the-body'});
+        const build = () => buildQueueMessage('g', 'gcc', body, undefined, headers, {}).requestId;
+        expect(withRequestId('from-the-router', build)).toBe('from-the-router');
+        expect(build()).toBeUndefined();
     });
 });
 

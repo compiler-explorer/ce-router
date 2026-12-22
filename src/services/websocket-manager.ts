@@ -1,6 +1,6 @@
 import {EventEmitter} from 'node:events';
 import WebSocket from 'ws';
-import {logger} from '../lib/logger.js';
+import {logger, withoutRequestId} from '../lib/logger.js';
 
 /**
  * How the heartbeat proves the connection is alive:
@@ -70,7 +70,7 @@ export class WebSocketManager extends EventEmitter {
                 return;
             }
 
-            this.ws = new WebSocket(this.url);
+            this.ws = withoutRequestId(() => new WebSocket(this.url));
 
             this.ws.on('open', () => {
                 this.reconnectAttempts = 0;

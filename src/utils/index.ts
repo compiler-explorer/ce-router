@@ -8,6 +8,11 @@ export function generateGuid(): string {
     return uuidv4();
 }
 
+/** The id CloudFront gave a request, which its access logs and the caller's response headers also have. */
+export function edgeRequestId(header: string | undefined): string | undefined {
+    return header && /^[\w=.:-]{1,128}$/.test(header) ? header : undefined;
+}
+
 /** The one build system that predates /build/{build_system} and has an endpoint of its own. */
 export const CMAKE_BUILD_SYSTEM = 'cmake';
 

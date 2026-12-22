@@ -1,7 +1,7 @@
 import compression from 'compression';
 import express from 'express';
 import type {Application, NextFunction, Request, Response} from 'express';
-import {logger} from './lib/logger.js';
+import {logger, withRequestId} from './lib/logger.js';
 import {metricsRegistry} from './lib/metrics.js';
 import {
     AsyncJobs,
@@ -23,6 +23,7 @@ import {
     CompilationResult,
     createErrorResponse,
     createSuccessResponse,
+    edgeRequestId,
     generateGuid,
 } from './utils/index.js';
 
@@ -90,6 +91,8 @@ export class CompilerExplorerRouter {
     }
 
     private setupMiddleware(): void {
+        this.app.use((req, _res, next) => withRequestId(edgeRequestId(req.get('X-Amz-Cf-Id')) ?? generateGuid(), next));
+
         // Compile results are mostly assembly text and compress well, so compress them here rather than
         // relying on a proxy in front of the router to do it.
         this.app.use(compression());
@@ -258,7 +261,11 @@ export class CompilerExplorerRouter {
         delete req.headers.prefer;
         // Only an asynchronous request can be told how it is going, through its job's polls.
         const statuses = waitSecs === undefined ? undefined : new RequestStatusFeed();
-        const work = this.compile(req, timeoutSeconds, buildSystem, statuses);
+        const start = Date.now();
+        const work = this.compile(req, timeoutSeconds, buildSystem, statuses).then(response => {
+            logger.info(`Answered ${response.statusCode} in ${Date.now() - start}ms`);
+            return response;
+        });
         if (!this.asyncJobs) {
             sendApiResponse(res, await work);
             return;
@@ -296,9 +303,8 @@ export class CompilerExplorerRouter {
             const headers = req.headers;
             const queryStringParameters = req.query as Record<string, string>;
 
-            logger.info(`Received ${buildSystem ?? 'compile'} request for compiler: ${compilerid}`);
+            logger.info(`Accepted ${buildSystem ?? 'compile'} request for ${compilerid}, guid ${guid}`);
             logger.debug('Content-Type:', headers['content-type']);
-            logger.info(`Request GUID: ${guid}`);
 
             // Looked up while routing is being worked out, so that a miss costs next to nothing.
             // Never rejects.

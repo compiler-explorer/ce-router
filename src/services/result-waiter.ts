@@ -47,7 +47,7 @@ export class ResultWaiter {
                 }
 
                 if (subscription) {
-                    logger.info(`Received result for GUID: ${guid}`);
+                    logger.debug(`Received result for GUID: ${guid}`);
                     clearTimeout(subscription.timeout);
 
                     // Send acknowledgment immediately upon receiving the result
@@ -77,7 +77,7 @@ export class ResultWaiter {
                     // Send unsubscribe command to free server resources
                     try {
                         if (this.wsManager.isConnected()) {
-                            logger.info(`WebSocket unsubscribe sending for GUID: ${guid}`);
+                            logger.debug(`WebSocket unsubscribe sending for GUID: ${guid}`);
                             await this.wsManager.unsubscribe(guid);
                         }
                     } catch (unsubError) {

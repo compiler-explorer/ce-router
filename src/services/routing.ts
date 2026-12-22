@@ -2,7 +2,7 @@ import {GetItemCommand} from '@aws-sdk/client-dynamodb';
 import {PutObjectCommand} from '@aws-sdk/client-s3';
 import {GetQueueAttributesCommand, SendMessageCommand} from '@aws-sdk/client-sqs';
 import {GetParameterCommand} from '@aws-sdk/client-ssm';
-import {logger} from '../lib/logger.js';
+import {currentRequestId, logger} from '../lib/logger.js';
 import {CMAKE_BUILD_SYSTEM, parseRequestBody} from '../utils/index.js';
 import {dynamoDBClient, s3Client, sqsClient, ssmClient} from './aws-clients.js';
 
@@ -317,6 +317,11 @@ export function buildQueueMessage(
     // result can no longer reach anyone. Set after the merge for the same reason.
     if (resultWaitMs === undefined) delete messageBody.resultWaitMs;
     else messageBody.resultWaitMs = resultWaitMs;
+
+    // The id the worker marks its log lines with, so that they can be found along with ours.
+    const requestId = currentRequestId();
+    if (requestId === undefined) delete messageBody.requestId;
+    else messageBody.requestId = requestId;
 
     return messageBody;
 }
