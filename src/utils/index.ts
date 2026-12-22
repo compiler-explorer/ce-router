@@ -2,6 +2,7 @@ import {v4 as uuidv4} from 'uuid';
 import {logger} from '../lib/logger.js';
 
 const TRIM_SLASHES_REGEX = /^\/+|\/+$/g;
+const TEXT_BANNER = 'Compilation provided by Compiler Explorer at https://godbolt.org/';
 
 export function generateGuid(): string {
     return uuidv4();
@@ -149,7 +150,7 @@ export function createSuccessResponse(result: CompilationResult, filterAnsi: boo
 }
 
 function resultAsText(result: CompilationResult, filterAnsi: boolean): string {
-    let body = '# Compilation provided by Compiler Explorer at https://godbolt.org/\n';
+    let body = `# ${TEXT_BANNER}\n`;
     try {
         body += textify(result.asm, filterAnsi);
         if (result.code !== 0) body += '\n# Compiler exited with result code ' + result.code;
