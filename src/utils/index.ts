@@ -77,17 +77,20 @@ export interface ApiResponse {
     body: string;
 }
 
+/** Every response gets these from the router's middleware, so that browsers on other sites can call the API. */
+export const CORS_HEADERS = {
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization, Prefer',
+    'Access-Control-Expose-Headers': 'Location, Retry-After, Preference-Applied',
+};
+
+function createResponse(statusCode: number, contentType: string, body: string): ApiResponse {
+    return {statusCode, headers: {'Content-Type': contentType}, body};
+}
+
 export function createErrorResponse(statusCode: number, message: string): ApiResponse {
-    return {
-        statusCode,
-        headers: {
-            'Content-Type': 'application/json',
-            'Access-Control-Allow-Origin': '*',
-            'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
-            'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization',
-        },
-        body: JSON.stringify({error: message}),
-    };
+    return createResponse(statusCode, 'application/json', JSON.stringify({error: message}));
 }
 
 export function createSuccessResponse(result: CompilationResult, filterAnsi: boolean, wantsJson: boolean): ApiResponse {
@@ -99,64 +102,39 @@ export function createSuccessResponse(result: CompilationResult, filterAnsi: boo
     // The worker rejected the request before compiling it, and sent the body CE's handleApiError
     // answers with when it compiles directly: answer with that, as JSON whatever the caller asked for.
     if (result.error === true) {
-        return {
-            statusCode: 400,
-            headers: {
-                'Content-Type': 'application/json; charset=utf-8',
-                'Access-Control-Allow-Origin': '*',
-                'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
-                'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization',
-            },
-            body: JSON.stringify({error: true, message: result.message}),
-        };
+        return createResponse(
+            400,
+            'application/json; charset=utf-8',
+            JSON.stringify({error: true, message: result.message}),
+        );
     }
 
     // Plain text unless the caller asked for JSON: the documented default, and what the
     // compilation endpoint answers when it is served directly rather than through here.
-    if (!wantsJson) {
-        let body = '';
+    return wantsJson
+        ? createResponse(200, 'application/json; charset=utf-8', JSON.stringify(result))
+        : createResponse(200, 'text/plain; charset=utf-8', resultAsText(result, filterAnsi));
+}
 
-        try {
-            if (!isEmpty(TEXT_BANNER)) body += '# ' + TEXT_BANNER + '\n';
-            body += textify(result.asm, filterAnsi);
-            if (result.code !== 0) body += '\n# Compiler exited with result code ' + result.code;
-            if (!isEmpty(result.stdout)) body += '\nStandard out:\n' + textify(result.stdout, filterAnsi);
-            if (!isEmpty(result.stderr)) body += '\nStandard error:\n' + textify(result.stderr, filterAnsi);
+function resultAsText(result: CompilationResult, filterAnsi: boolean): string {
+    let body = `# ${TEXT_BANNER}\n`;
+    try {
+        body += textify(result.asm, filterAnsi);
+        if (result.code !== 0) body += '\n# Compiler exited with result code ' + result.code;
+        if (!isEmpty(result.stdout)) body += '\nStandard out:\n' + textify(result.stdout, filterAnsi);
+        if (!isEmpty(result.stderr)) body += '\nStandard error:\n' + textify(result.stderr, filterAnsi);
 
-            if (result.execResult) {
-                body += '\n\n# Execution result with exit code ' + result.execResult.code + '\n';
-                if (!isEmpty(result.execResult.stdout)) {
-                    body += '# Standard out:\n' + textify(result.execResult.stdout, filterAnsi);
-                }
-                if (!isEmpty(result.execResult.stderr)) {
-                    body += '\n# Standard error:\n' + textify(result.execResult.stderr, filterAnsi);
-                }
+        if (result.execResult) {
+            body += '\n\n# Execution result with exit code ' + result.execResult.code + '\n';
+            if (!isEmpty(result.execResult.stdout)) {
+                body += '# Standard out:\n' + textify(result.execResult.stdout, filterAnsi);
             }
-        } catch (ex) {
-            body += `Error handling request: ${ex}`;
+            if (!isEmpty(result.execResult.stderr)) {
+                body += '\n# Standard error:\n' + textify(result.execResult.stderr, filterAnsi);
+            }
         }
-        body += '\n';
-
-        return {
-            statusCode: 200,
-            headers: {
-                'Content-Type': 'text/plain; charset=utf-8',
-                'Access-Control-Allow-Origin': '*',
-                'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
-                'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization',
-            },
-            body,
-        };
+    } catch (ex) {
+        body += `Error handling request: ${ex}`;
     }
-    // Default to JSON response
-    return {
-        statusCode: 200,
-        headers: {
-            'Content-Type': 'application/json; charset=utf-8',
-            'Access-Control-Allow-Origin': '*',
-            'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
-            'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization',
-        },
-        body: JSON.stringify(result),
-    };
+    return body + '\n';
 }
