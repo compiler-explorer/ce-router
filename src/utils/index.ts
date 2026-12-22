@@ -1,5 +1,5 @@
 import {v4 as uuidv4} from 'uuid';
-import {logger} from '../lib/logger.js';
+import {currentRequestId, logger} from '../lib/logger.js';
 import {isJsonContentType} from '../services/compilation-cache-key.js';
 
 const TEXT_BANNER = 'Compilation provided by Compiler Explorer at https://godbolt.org/';
@@ -94,8 +94,13 @@ function createResponse(statusCode: number, contentType: string, body: string): 
     return {statusCode, headers: {'Content-Type': contentType}, body};
 }
 
+/** Carries the request id, for someone reporting the error to quote. */
 export function createErrorResponse(statusCode: number, message: string): ApiResponse {
-    return createResponse(statusCode, 'application/json', JSON.stringify({error: message}));
+    return createResponse(
+        statusCode,
+        'application/json',
+        JSON.stringify({error: message, requestId: currentRequestId()}),
+    );
 }
 
 export function createSuccessResponse(result: CompilationResult, filterAnsi: boolean, wantsJson: boolean): ApiResponse {

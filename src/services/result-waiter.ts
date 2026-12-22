@@ -1,6 +1,6 @@
 import {AsyncLocalStorage} from 'node:async_hooks';
 import {GetObjectCommand} from '@aws-sdk/client-s3';
-import {logger} from '../lib/logger.js';
+import {currentRequestId, logger} from '../lib/logger.js';
 import {CompilationResult, RequestStatus} from '../utils/index.js';
 import {s3Client} from './aws-clients.js';
 import {WebSocketManager} from './websocket-manager.js';
@@ -256,7 +256,11 @@ export class ResultWaiter {
                 code: -1,
                 okToCache: false,
                 stdout: [],
-                stderr: [{text: 'An internal error has occurred while retrieving the compilation result'}],
+                stderr: [
+                    {
+                        text: `An internal error has occurred while retrieving the compilation result (request id ${currentRequestId()})`,
+                    },
+                ],
                 execTime: 0,
                 timedOut: false,
                 guid: message.guid,

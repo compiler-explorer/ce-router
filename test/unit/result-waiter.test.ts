@@ -63,6 +63,14 @@ describe('ResultWaiter', () => {
         expect(id).toBe('a-request');
     });
 
+    it('should quote the request id when a result cannot be fetched', async () => {
+        mockS3.on(GetObjectCommand).rejects(new Error('gone'));
+        const waiting = withRequestId('a-request', () => resultWaiter.waitForResult('g', 5));
+        mockWsManager.simulateMessage({guid: 'g', s3Key: 'k'});
+
+        expect((await waiting).stderr?.[0].text).toContain('(request id a-request)');
+    });
+
     describe('subscription format protection', () => {
         it('should subscribe with plain GUID without prefix', async () => {
             const subscribeSpy = vi.spyOn(mockWsManager, 'subscribe');

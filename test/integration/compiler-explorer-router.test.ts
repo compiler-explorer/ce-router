@@ -538,5 +538,17 @@ describe('CompilerExplorerRouter', () => {
         it.each([undefined, 'two words', 'x'.repeat(129)])('are made up without a usable one (%s)', async edgeId => {
             expect(await idWhileWaitingFor(edgeId)).toMatch(/^[0-9a-f-]{36}$/);
         });
+
+        it('are in the errors we answer with', async () => {
+            router.getMockResultWaiter().waitForResult = async () => {
+                throw new Error('No response received within 60 seconds');
+            };
+            const response = await request(app)
+                .post('/api/compiler/g132/compile')
+                .set('X-Amz-Cf-Id', 'an-id')
+                .send({source: ''})
+                .expect(408);
+            expect(response.body.requestId).toBe('an-id');
+        });
     });
 });

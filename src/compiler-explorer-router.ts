@@ -195,7 +195,7 @@ export class CompilerExplorerRouter {
             }
 
             logger.error(`Error handling ${req.method} ${req.path}: ${err.stack ?? err}`);
-            res.status(502).json({error: 'Internal server error'});
+            sendApiResponse(res, createErrorResponse(502, 'Internal server error'));
         });
     }
 
