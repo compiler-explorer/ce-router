@@ -1,12 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {
-    buildSystemFromPath,
-    createErrorResponse,
-    createSuccessResponse,
-    extractCompilerId,
-    generateGuid,
-    parseRequestBody,
-} from '../../src/utils/index.js';
+import {createErrorResponse, createSuccessResponse, generateGuid, parseRequestBody} from '../../src/utils/index.js';
 
 describe('Utility functions', () => {
     describe('generateGuid', () => {
@@ -17,67 +10,6 @@ describe('Utility functions', () => {
             expect(guid1).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
             expect(guid2).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
             expect(guid1).not.toBe(guid2);
-        });
-    });
-
-    describe('extractCompilerId', () => {
-        it('should extract compiler ID from production format path', () => {
-            const path = '/api/compiler/g132/compile';
-            const compilerId = extractCompilerId(path);
-
-            expect(compilerId).toBe('g132');
-        });
-
-        it('should extract compiler ID from environment format path', () => {
-            const path = '/prod/api/compiler/clang15/compile';
-            const compilerId = extractCompilerId(path);
-
-            expect(compilerId).toBe('clang15');
-        });
-
-        it('should extract compiler ID from cmake path', () => {
-            const path = '/api/compiler/g132/cmake';
-            const compilerId = extractCompilerId(path);
-
-            expect(compilerId).toBe('g132');
-        });
-
-        it('should handle paths with leading/trailing slashes', () => {
-            const path = '///api/compiler/g132/compile///';
-            const compilerId = extractCompilerId(path);
-
-            expect(compilerId).toBe('g132');
-        });
-
-        it('should return null for invalid paths', () => {
-            expect(extractCompilerId('/invalid/path')).toBeNull();
-            expect(extractCompilerId('/api/wrong/format')).toBeNull();
-            expect(extractCompilerId('')).toBeNull();
-        });
-    });
-
-    describe('buildSystemFromPath', () => {
-        it('should name the build system a build path asks for', () => {
-            expect(buildSystemFromPath('/api/compiler/g132/build/cmake')).toBe('cmake');
-            expect(buildSystemFromPath('/api/compiler/g132/build/cargo')).toBe('cargo');
-            expect(buildSystemFromPath('/beta/api/compiler/g132/build/maven')).toBe('maven');
-        });
-
-        it('should read the original cmake spelling as cmake', () => {
-            expect(buildSystemFromPath('/api/compiler/g132/cmake')).toBe('cmake');
-            expect(buildSystemFromPath('/prod/api/compiler/g132/cmake')).toBe('cmake');
-        });
-
-        it('should return null for compile paths', () => {
-            expect(buildSystemFromPath('/api/compiler/g132/compile')).toBeNull();
-            expect(buildSystemFromPath('/prod/api/compiler/g132/compile')).toBeNull();
-        });
-
-        it('should return null when no build system is named', () => {
-            expect(buildSystemFromPath('/api/compiler/g132/build')).toBeNull();
-            expect(buildSystemFromPath('/api/compiler/g132/build/')).toBeNull();
-            expect(buildSystemFromPath('/api/compiler/g132')).toBeNull();
-            expect(buildSystemFromPath('/invalid/path')).toBeNull();
         });
     });
 

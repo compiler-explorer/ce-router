@@ -20,7 +20,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **Express Router Service**: Main HTTP server handling compilation and cmake requests for Compiler Explorer
 - **HTTP Forwarder** (`src/services/http-forwarder.ts`): Direct HTTP forwarding to target URLs with proper header handling
 - **WebSocket Manager** (`src/services/websocket-manager.ts`): Robust WebSocket client with automatic reconnection, subscription management, and ping/pong keepalive
-- **AWS Clients** (`src/services/aws-clients.ts`): Pre-configured AWS SDK v3 clients for DynamoDB, S3, SQS, SSM, and STS
+- **AWS Clients** (`src/services/aws-clients.ts`): Pre-configured AWS SDK v3 clients for DynamoDB, S3, SQS, and SSM
 
 ### Key Endpoints
 - `POST /api/compiler/:compilerid/compile` - Handles compilation requests for specific compilers

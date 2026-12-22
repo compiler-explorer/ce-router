@@ -2,47 +2,14 @@ import {v4 as uuidv4} from 'uuid';
 import {logger} from '../lib/logger.js';
 import {isJsonContentType} from '../services/compilation-cache-key.js';
 
-const TRIM_SLASHES_REGEX = /^\/+|\/+$/g;
 const TEXT_BANNER = 'Compilation provided by Compiler Explorer at https://godbolt.org/';
 
 export function generateGuid(): string {
     return uuidv4();
 }
 
-export function extractCompilerId(path: string): string | null {
-    try {
-        const pathParts = path.replaceAll(TRIM_SLASHES_REGEX, '').split('/');
-
-        // Production format: /api/compiler/{compiler_id}/compile
-        if (pathParts.length >= 4 && pathParts[0] === 'api' && pathParts[1] === 'compiler') {
-            return pathParts[2];
-        }
-
-        // Other environments format: /{env}/api/compiler/{compiler_id}/compile
-        if (pathParts.length >= 5 && pathParts[1] === 'api' && pathParts[2] === 'compiler') {
-            return pathParts[3];
-        }
-    } catch (error) {
-        // Ignore parse errors
-    }
-    return null;
-}
-
 /** The one build system that predates /build/{build_system} and has an endpoint of its own. */
 export const CMAKE_BUILD_SYSTEM = 'cmake';
-
-/**
- * The build system a request path asks for, or null for a plain single-file compilation. Both the generic
- * /build/{build_system} route and the original CMake-only /cmake spelling are understood.
- */
-export function buildSystemFromPath(path: string): string | null {
-    const pathParts = path.replaceAll(TRIM_SLASHES_REGEX, '').split('/');
-
-    const last = pathParts[pathParts.length - 1];
-    if (last === CMAKE_BUILD_SYSTEM) return CMAKE_BUILD_SYSTEM;
-    if (pathParts.length >= 2 && pathParts[pathParts.length - 2] === 'build') return last;
-    return null;
-}
 
 export function parseRequestBody(body: string, contentType?: string): Record<string, any> {
     if (!body) return {};

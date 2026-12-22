@@ -23,11 +23,9 @@
 // POSSIBILITY OF SUCH DAMAGE.
 
 import os from 'node:os';
-import {Writable} from 'node:stream';
 
 import {LEVEL, MESSAGE} from 'triple-beam';
 import winston from 'winston';
-import LokiTransport from 'winston-loki';
 
 // @ts-ignore
 import {Papertrail} from 'winston-papertrail';
@@ -40,7 +38,6 @@ export interface LoggingOptions {
     logHost?: string;
     logPort?: number;
     hostnameForLogging?: string;
-    loki?: string;
     suppressConsoleLog: boolean;
     paperTrailIdentifier: string;
 }
@@ -54,24 +51,6 @@ export const logger = winston.createLogger({
     ),
     transports: [consoleTransportInstance],
 });
-
-// Creates a log stream, suitable to passing to something that writes complete lines of output to a stream, for example
-// morgan's http logger. We look for complete text lines and output each as a winston log entry.
-export function makeLogStream(level: string, logger_: winston.Logger = logger): {write: (chunk: string) => void} {
-    let buffer = '';
-    return new Writable({
-        write: (chunk: string, _encoding, callback: () => void) => {
-            buffer += chunk;
-            while (buffer.length > 0) {
-                const eol = buffer.indexOf('\n');
-                if (eol < 0) break;
-                logger_.log(level, buffer.substring(0, eol));
-                buffer = buffer.substring(eol + 1);
-            }
-            callback();
-        },
-    });
-}
 
 type MyPapertrailTransportOptions = TransportStreamOptions & {
     host: string;
@@ -118,23 +97,6 @@ class MyPapertrailTransport extends TransportStream {
     }
 }
 
-function logToLoki(url: string) {
-    const transport = new LokiTransport({
-        host: url,
-        labels: {job: 'ce'},
-        batching: true,
-        interval: 3,
-        // remove color from log level label - loki really doesn't like it
-        format: winston.format.uncolorize({
-            message: false,
-            raw: false,
-        }),
-    });
-
-    logger.add(transport);
-    logger.info('Configured loki');
-}
-
 function logToPapertrail(host: string, port: number, identifier: string, hostnameForLogging?: string) {
     const settings: MyPapertrailTransportOptions = {
         host: host,
@@ -169,10 +131,6 @@ export function initialiseLogging(options: LoggingOptions) {
 
     if (options.logHost && options.logPort) {
         logToPapertrail(options.logHost, options.logPort, options.paperTrailIdentifier, options.hostnameForLogging);
-    }
-
-    if (options.loki) {
-        logToLoki(options.loki);
     }
 
     if (options.suppressConsoleLog) {
