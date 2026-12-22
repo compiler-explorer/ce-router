@@ -3,6 +3,7 @@ import {PutObjectCommand} from '@aws-sdk/client-s3';
 import {GetQueueAttributesCommand, SendMessageCommand} from '@aws-sdk/client-sqs';
 import {GetParameterCommand} from '@aws-sdk/client-ssm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {withRequestId} from '../../src/lib/logger.js';
 import {
     buildQueueMessage,
     clearRoutingCaches,
@@ -105,7 +106,9 @@ describe('Routing Service - S3 Overflow', () => {
             });
 
             // Call the function
-            await sendToSqs(mockGuid, mockCompilerId, largeBody, undefined, mockHeaders, mockQueryParams, mockQueueUrl);
+            await withRequestId('an-id', () =>
+                sendToSqs(mockGuid, mockCompilerId, largeBody, undefined, mockHeaders, mockQueryParams, mockQueueUrl),
+            );
 
             // Verify S3 was called
             const s3Calls = mockS3.commandCalls(PutObjectCommand);
@@ -130,6 +133,7 @@ describe('Routing Service - S3 Overflow', () => {
             const sentMessage = JSON.parse(sqsCalls[0].args[0].input.MessageBody as string);
             expect(sentMessage.type).toBe('s3-overflow');
             expect(sentMessage.guid).toBe(mockGuid);
+            expect(sentMessage.requestId).toBe('an-id');
             expect(sentMessage.compilerId).toBe(mockCompilerId);
             expect(sentMessage.s3Bucket).toBe('temp-storage.godbolt.org');
             expect(sentMessage.s3Key).toMatch(/^sqs-overflow\/test\/\d{4}-\d{2}-\d{2}\/test-guid-123\.json$/);
@@ -529,6 +533,17 @@ describe('Telling a worker how long the router waits', () => {
         const body = JSON.stringify({source: 'x', resultWaitMs: 999999});
         expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}, false, 60000).resultWaitMs).toBe(60000);
         expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}).resultWaitMs).toBeUndefined();
+    });
+});
+
+describe('Telling a worker the request id', () => {
+    const headers = {'content-type': 'application/json'};
+
+    it('is only for the router to say, never the request body', () => {
+        const body = JSON.stringify({source: 'x', requestId: 'from-the-body'});
+        const build = () => buildQueueMessage('g', 'gcc', body, undefined, headers, {}).requestId;
+        expect(withRequestId('from-the-router', build)).toBe('from-the-router');
+        expect(build()).toBeUndefined();
     });
 });
 

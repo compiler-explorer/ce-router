@@ -1,5 +1,6 @@
 import request from 'supertest';
 import {beforeEach, describe, expect, it} from 'vitest';
+import {currentRequestId} from '../../src/lib/logger.js';
 import {TestableCompilerExplorerRouter} from '../mocks/testable-router.js';
 
 describe('CompilerExplorerRouter', () => {
@@ -513,6 +514,29 @@ describe('CompilerExplorerRouter', () => {
             expect(response.text).toContain('mov eax, 42');
 
             router.getMockResultWaiter().waitForResult = originalWaitForResult;
+        });
+    });
+
+    describe('Request ids', () => {
+        async function idWhileWaitingFor(edgeId: string | undefined): Promise<string | undefined> {
+            let id: string | undefined;
+            router.getMockResultWaiter().waitForResult = async () => {
+                id = currentRequestId();
+                return {asm: [], code: 0};
+            };
+            const post = request(app).post('/api/compiler/g132/compile');
+            if (edgeId !== undefined) post.set('X-Amz-Cf-Id', edgeId);
+            await post.send({source: ''}).expect(200);
+            return id;
+        }
+
+        it('are the ones CloudFront gave', async () => {
+            const edgeId = 'PRK0c-F4sPJ1-ao82_XXK7r4VjxURp8QZrGt4cuBiNuwx8YG5JZdLA==';
+            expect(await idWhileWaitingFor(edgeId)).toBe(edgeId);
+        });
+
+        it.each([undefined, 'two words', 'x'.repeat(129)])('are made up without a usable one (%s)', async edgeId => {
+            expect(await idWhileWaitingFor(edgeId)).toMatch(/^[0-9a-f-]{36}$/);
         });
     });
 });

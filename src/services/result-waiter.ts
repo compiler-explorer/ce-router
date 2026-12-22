@@ -1,3 +1,4 @@
+import {AsyncLocalStorage} from 'node:async_hooks';
 import {GetObjectCommand} from '@aws-sdk/client-s3';
 import {logger} from '../lib/logger.js';
 import {CompilationResult, RequestStatus} from '../utils/index.js';
@@ -12,6 +13,8 @@ export class ResultWaiter {
             reject: (error: Error) => void;
             timeout: NodeJS.Timeout;
             onStatus?: (status: RequestStatus) => void;
+            /** Runs a function as part of the request that is waiting, so that what it logs has that request's id. */
+            asRequest: (fn: () => void) => void;
         }
     >();
 
@@ -25,7 +28,10 @@ export class ResultWaiter {
     constructor(private wsManager: WebSocketManager) {
         // Listen for messages from WebSocket
         this.wsManager.on('message', message => {
-            this.handleMessage(message);
+            const handle = () => this.handleMessage(message);
+            const subscription = this.subscriptions.get(message?.guid);
+            if (subscription) subscription.asRequest(handle);
+            else handle();
         });
     }
 
@@ -47,7 +53,7 @@ export class ResultWaiter {
                 }
 
                 if (subscription) {
-                    logger.info(`Received result for GUID: ${guid}`);
+                    logger.debug(`Received result for GUID: ${guid}`);
                     clearTimeout(subscription.timeout);
 
                     // Send acknowledgment immediately upon receiving the result
@@ -77,7 +83,7 @@ export class ResultWaiter {
                     // Send unsubscribe command to free server resources
                     try {
                         if (this.wsManager.isConnected()) {
-                            logger.info(`WebSocket unsubscribe sending for GUID: ${guid}`);
+                            logger.debug(`WebSocket unsubscribe sending for GUID: ${guid}`);
                             await this.wsManager.unsubscribe(guid);
                         }
                     } catch (unsubError) {
@@ -177,6 +183,7 @@ export class ResultWaiter {
                 reject,
                 timeout,
                 onStatus,
+                asRequest: AsyncLocalStorage.snapshot(),
             });
 
             logger.debug(`Waiting for compilation result for GUID: ${guid}`);

@@ -1,6 +1,7 @@
 import {EventEmitter} from 'node:events';
 import {GetObjectCommand} from '@aws-sdk/client-s3';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import {currentRequestId, withRequestId} from '../../src/lib/logger.js';
 import {ResultWaiter} from '../../src/services/result-waiter.js';
 import {mockS3} from '../mocks/aws.js';
 
@@ -48,6 +49,18 @@ describe('ResultWaiter', () => {
 
     afterEach(() => {
         vi.clearAllMocks();
+    });
+
+    it('should handle a result as part of the request waiting for it', async () => {
+        let id: string | undefined;
+        vi.spyOn(mockWsManager, 'sendAck').mockImplementation(async () => {
+            id = currentRequestId();
+        });
+        const waiting = withRequestId('a-request', () => resultWaiter.waitForResult('g', 5));
+        mockWsManager.simulateMessage({guid: 'g', code: 0});
+
+        await waiting;
+        expect(id).toBe('a-request');
     });
 
     describe('subscription format protection', () => {

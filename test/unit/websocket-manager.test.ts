@@ -6,6 +6,7 @@ vi.mock('ws', () => ({
     WebSocket: MockWebSocket,
 }));
 
+const {currentRequestId, withRequestId} = await import('../../src/lib/logger.js');
 const {WebSocketManager, PingMode} = await import('../../src/services/websocket-manager.js');
 
 describe('WebSocketManager', () => {
@@ -44,6 +45,14 @@ describe('WebSocketManager', () => {
 
             await manager.connect();
             expect(connectedSpy).toHaveBeenCalled();
+        });
+
+        it('should not tie the connection to the request during which it was made', async () => {
+            const ids: (string | undefined)[] = [];
+            manager.on('connected', () => ids.push(currentRequestId()));
+
+            await withRequestId('a-request', () => manager.connect());
+            expect(ids).toEqual([undefined]);
         });
     });
 

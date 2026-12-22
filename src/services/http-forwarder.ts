@@ -141,6 +141,10 @@ export async function forwardToEnvironmentUrl(
             `Received response from ${fullUrl}: status=${response.status}, body length=${responseBody.length}`,
         );
 
+        // The target is behind CloudFront too, so its own logs know this request by another id.
+        const theirId = response.headers['x-amz-cf-id'];
+        if (theirId) logger.info(`Forwarded request was ${theirId} at the target`);
+
         // Clean response headers to prevent conflicts
         const cleanResponseHeaders = filterResponseHeaders(response.headers as Record<string, string>);
 
