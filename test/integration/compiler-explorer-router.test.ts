@@ -423,10 +423,33 @@ describe('CompilerExplorerRouter', () => {
                 router.getMockResultWaiter().waitForResult = originalWaitForResult;
             });
 
-            it('answers malformed JSON with 400', async () => {
+            it.each([
+                'text/plain',
+                'application/x-www-form-urlencoded', // what curl --data-binary sends by default
+                'application/octet-stream',
+                'text/x-c',
+                undefined,
+            ])('queues a source sent as %s unchanged', async contentType => {
+                const source = 'int f(int a) { return a + 1 & 0x7f; }';
+                const compile = request(app).post('/api/compiler/g132/compile');
+                if (contentType) compile.set('Content-Type', contentType);
+                // supertest's send() would add a Content-Type of its own.
+                compile.write(source);
+                await compile.expect(200);
+
+                expect(router.getMockRoutingService().getSentRequests()).toMatchObject([{body: source}]);
+            });
+
+            it('queues a request with no body as an empty source', async () => {
+                await request(app).post('/api/compiler/g132/compile').expect(200);
+
+                expect(router.getMockRoutingService().getSentRequests()).toMatchObject([{body: ''}]);
+            });
+
+            it.each(['application/json', 'application/json;'])('answers malformed %s with 400', async contentType => {
                 const response = await request(app)
                     .post('/api/compiler/g132/compile')
-                    .set('Content-Type', 'application/json')
+                    .set('Content-Type', contentType)
                     .send('{"source":"int x = 1;\\!"}');
 
                 expect(response.status).toBe(400);

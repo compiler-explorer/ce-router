@@ -1,5 +1,6 @@
 import {v4 as uuidv4} from 'uuid';
 import {logger} from '../lib/logger.js';
+import {isJsonContentType} from '../services/compilation-cache-key.js';
 
 const TRIM_SLASHES_REGEX = /^\/+|\/+$/g;
 const TEXT_BANNER = 'Compilation provided by Compiler Explorer at https://godbolt.org/';
@@ -46,8 +47,7 @@ export function buildSystemFromPath(path: string): string | null {
 export function parseRequestBody(body: string, contentType?: string): Record<string, any> {
     if (!body) return {};
 
-    // Check if content type indicates JSON
-    if (contentType?.toLowerCase().includes('application/json')) {
+    if (isJsonContentType(contentType)) {
         try {
             return JSON.parse(body);
         } catch (error) {

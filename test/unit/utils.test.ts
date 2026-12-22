@@ -103,6 +103,13 @@ describe('Utility functions', () => {
             });
         });
 
+        it.each(['application/json-seq', 'text/plain; note="application/json"'])(
+            'should treat %s as source code, as the worker does',
+            contentType => {
+                expect(parseRequestBody('{"source": "x"}', contentType)).toEqual({source: '{"source": "x"}'});
+            },
+        );
+
         it('should treat invalid JSON as source code', () => {
             const body = 'int main() { invalid json }';
             const contentType = 'application/json';

@@ -11,6 +11,7 @@ import {
     asyncWaitSecs,
     sendApiResponse,
 } from './services/async-jobs.js';
+import {isJsonContentType} from './services/compilation-cache-key.js';
 import type {CompilationCache} from './services/compilation-cache.js';
 import {forwardToEnvironmentUrl} from './services/http-forwarder.js';
 import {ResultWaiter} from './services/result-waiter.js';
@@ -107,10 +108,10 @@ export class CompilerExplorerRouter {
         });
 
         // Parse the body after adding the CORS headers, so that a browser can read the 400 for a malformed body.
-        this.app.use(express.json({limit: '16mb'}));
-        this.app.use(express.text({limit: '16mb', type: 'text/plain'}));
-        this.app.use(express.urlencoded({extended: true, limit: '16mb'}));
-        this.app.use(express.raw({limit: '16mb', type: 'application/octet-stream'}));
+        // Any body that isn't JSON is source code, whatever its type says. For example, curl --data-binary labels
+        // everything it sends as a form. Compiler Explorer's own compile endpoint treats bodies the same way.
+        this.app.use(express.json({limit: '16mb', type: req => isJsonContentType(req.headers['content-type'])}));
+        this.app.use(express.text({limit: '16mb', type: () => true}));
     }
 
     private setupWebSocketHandlers(): void {
@@ -291,7 +292,9 @@ export class CompilerExplorerRouter {
             // Generate unique GUID for this request immediately
             const guid = generateGuid();
             const {compilerid} = req.params;
-            const body = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
+            // Express leaves req.body undefined when the request has no body.
+            const sentBody = req.body ?? '';
+            const body = typeof sentBody === 'string' ? sentBody : JSON.stringify(sentBody);
             const headers = req.headers;
             const queryStringParameters = req.query as Record<string, string>;
 

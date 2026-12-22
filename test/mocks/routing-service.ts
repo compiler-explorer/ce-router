@@ -3,6 +3,7 @@ import {RoutingInfo} from '../../src/services/routing.js';
 export interface SentSqsRequest {
     guid: string;
     compilerid: string;
+    body: string;
     buildSystem: string | undefined;
     queueUrl: string;
 }
@@ -32,7 +33,7 @@ export class MockRoutingService {
     async sendToSqs(
         guid: string,
         compilerid: string,
-        _body: string,
+        body: string,
         buildSystem: string | undefined,
         _headers: Record<string, string | string[]>,
         _queryStringParameters: Record<string, string>,
@@ -41,7 +42,7 @@ export class MockRoutingService {
         // Mock implementation - just log the parameters
         console.log(`Mock SQS send: ${guid}, ${compilerid}, ${buildSystem ?? 'compile'}, ${queueUrl}`);
 
-        this.sentRequests.push({guid, compilerid, buildSystem, queueUrl});
+        this.sentRequests.push({guid, compilerid, body, buildSystem, queueUrl});
 
         // Simulate successful send
         if (queueUrl.includes('fail')) {
