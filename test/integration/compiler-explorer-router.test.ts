@@ -107,6 +107,18 @@ describe('CompilerExplorerRouter', () => {
             );
         });
 
+        it.each([
+            ['a result', false, 200],
+            ['an error', true, 408],
+        ])('should include CORS headers in %s', async (_what, shouldTimeout, status) => {
+            router.setShouldTimeout(shouldTimeout);
+            const response = await request(app).post('/api/compiler/g132/compile').send({source: ''}).expect(status);
+            expect(response.headers).toMatchObject({
+                'access-control-allow-origin': '*',
+                'access-control-expose-headers': 'Location, Retry-After, Preference-Applied',
+            });
+        });
+
         it('should handle OPTIONS requests', async () => {
             const response = await request(app).options('/api/compiler/g132/compile');
 

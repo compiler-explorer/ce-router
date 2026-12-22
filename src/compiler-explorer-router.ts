@@ -18,6 +18,7 @@ import {RoutingInfo, clearRoutingCaches, getQueueDepth, lookupCompilerRouting, s
 import {PingMode, WebSocketManager, WebSocketManagerOptions} from './services/websocket-manager.js';
 import {
     CMAKE_BUILD_SYSTEM,
+    CORS_HEADERS,
     CompilationResult,
     createErrorResponse,
     createSuccessResponse,
@@ -94,10 +95,7 @@ export class CompilerExplorerRouter {
 
         // CORS middleware
         this.app.use((req, res, next) => {
-            res.header('Access-Control-Allow-Origin', '*');
-            res.header('Access-Control-Allow-Methods', 'POST, GET, OPTIONS');
-            res.header('Access-Control-Allow-Headers', 'Content-Type, Accept, Authorization, Prefer');
-            res.header('Access-Control-Expose-Headers', 'Location, Retry-After, Preference-Applied');
+            res.set(CORS_HEADERS);
 
             if (req.method === 'OPTIONS') {
                 res.sendStatus(200);
@@ -387,13 +385,8 @@ export class CompilerExplorerRouter {
                 `Got response from forwardToEnvironmentUrl: status=${response.statusCode}, body length=${response.body.length}`,
             );
 
-            // Ensure CORS headers are present
-            const responseHeaders: Record<string, string> = {
-                ...response.headers,
-                'Access-Control-Allow-Origin': '*',
-                'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
-                'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization',
-            };
+            // Our CORS headers, not the target's
+            const responseHeaders: Record<string, string> = {...response.headers, ...CORS_HEADERS};
 
             // Set content-length header explicitly to help proxies
             const bodyLength = Buffer.byteLength(response.body);

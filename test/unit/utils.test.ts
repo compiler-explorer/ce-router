@@ -135,7 +135,6 @@ describe('Utility functions', () => {
 
             expect(response.statusCode).toBe(500);
             expect(response.headers['Content-Type']).toBe('application/json');
-            expect(response.headers['Access-Control-Allow-Origin']).toBe('*');
             expect(JSON.parse(response.body)).toEqual({
                 error: 'Test error message',
             });
@@ -168,7 +167,6 @@ describe('Utility functions', () => {
 
             expect(response.statusCode).toBe(200);
             expect(response.headers['Content-Type']).toBe('application/json; charset=utf-8');
-            expect(response.headers['Access-Control-Allow-Origin']).toBe('*');
 
             const responseBody = JSON.parse(response.body);
             expect(responseBody.guid).toBeUndefined(); // Should be cleaned up
