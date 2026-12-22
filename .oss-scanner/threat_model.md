@@ -39,7 +39,6 @@ a user's request that causes another user to receive the wrong result).
 
 ## Out of scope or lower priority
 
-- `original-lambda/` is the retired AWS Lambda this service replaced. It is no longer deployed.
 - Load that is bounded by the existing body limit, timeouts and SQS limits.
 - Anything needing write access to the routing table, queues, buckets or the VPC.
 
