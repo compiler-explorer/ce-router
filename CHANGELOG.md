@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.2](https://github.com/compiler-explorer/ce-router/compare/0.16.1...0.16.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* compile any non-JSON request body as it was sent ([#62](https://github.com/compiler-explorer/ce-router/issues/62)) ([faad6ff](https://github.com/compiler-explorer/ce-router/commit/faad6fff7675a8051ebbbfe435bdb8098c4f354b))
+
 ## [0.16.1](https://github.com/compiler-explorer/ce-router/compare/0.16.0...0.16.1) (2026-12-10)
 
 
