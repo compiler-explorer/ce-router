@@ -106,7 +106,9 @@ describe('Routing Service - S3 Overflow', () => {
             });
 
             // Call the function
-            await sendToSqs(mockGuid, mockCompilerId, largeBody, undefined, mockHeaders, mockQueryParams, mockQueueUrl);
+            await withRequestId('an-id', () =>
+                sendToSqs(mockGuid, mockCompilerId, largeBody, undefined, mockHeaders, mockQueryParams, mockQueueUrl),
+            );
 
             // Verify S3 was called
             const s3Calls = mockS3.commandCalls(PutObjectCommand);
@@ -131,6 +133,7 @@ describe('Routing Service - S3 Overflow', () => {
             const sentMessage = JSON.parse(sqsCalls[0].args[0].input.MessageBody as string);
             expect(sentMessage.type).toBe('s3-overflow');
             expect(sentMessage.guid).toBe(mockGuid);
+            expect(sentMessage.requestId).toBe('an-id');
             expect(sentMessage.compilerId).toBe(mockCompilerId);
             expect(sentMessage.s3Bucket).toBe('temp-storage.godbolt.org');
             expect(sentMessage.s3Key).toMatch(/^sqs-overflow\/test\/\d{4}-\d{2}-\d{2}\/test-guid-123\.json$/);

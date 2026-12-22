@@ -393,6 +393,7 @@ export async function sendToSqs(
             finalMessageBody = JSON.stringify({
                 type: 's3-overflow',
                 guid,
+                requestId: currentRequestId(),
                 compilerId,
                 s3Bucket: overflowConfig.bucket,
                 s3Key,
