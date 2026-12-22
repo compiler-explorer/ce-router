@@ -2,7 +2,7 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "files": {
     "include": ["src/**", "test/**", "*.json", "*.js", "*.ts", "*.mjs"],
-    "ignore": ["dist/**", "node_modules/**", "coverage/**", "original-lambda/**"]
+    "ignore": ["dist/**", "node_modules/**", "coverage/**"]
   },
   "linter": {
     "rules": {
