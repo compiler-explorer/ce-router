@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/compiler-explorer/ce-router/compare/0.16.2...0.17.0) (2026-12-22)
+
+
+### Features
+
+* mark every log line with the id of its request ([#65](https://github.com/compiler-explorer/ce-router/issues/65)) ([0d9b7c7](https://github.com/compiler-explorer/ce-router/commit/0d9b7c7f1c799369595ad9fc4f2ec5459d32bea4))
+
 ## [0.16.2](https://github.com/compiler-explorer/ce-router/compare/0.16.1...0.16.2) (2026-12-22)
 
 
