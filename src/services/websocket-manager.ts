@@ -27,11 +27,6 @@ export interface WebSocketManagerOptions {
     subscribeAckTimeoutMs?: number;
 }
 
-export interface PendingSubscription {
-    guid: string;
-    timestamp: number;
-}
-
 export class WebSocketManager extends EventEmitter {
     private ws: WebSocket | null = null;
     private url: string;

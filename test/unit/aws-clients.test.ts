@@ -2,10 +2,9 @@ import {GetItemCommand, PutItemCommand} from '@aws-sdk/client-dynamodb';
 import {GetObjectCommand, PutObjectCommand} from '@aws-sdk/client-s3';
 import {SendMessageCommand} from '@aws-sdk/client-sqs';
 import {GetParameterCommand} from '@aws-sdk/client-ssm';
-import {GetCallerIdentityCommand} from '@aws-sdk/client-sts';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
-import {dynamoDBClient, s3Client, sqsClient, ssmClient, stsClient} from '../../src/services/aws-clients.js';
-import {mockDynamoDB, mockS3, mockSQS, mockSSM, mockSTS, resetAllMocks} from '../mocks/aws.js';
+import {dynamoDBClient, s3Client, sqsClient, ssmClient} from '../../src/services/aws-clients.js';
+import {mockDynamoDB, mockS3, mockSQS, mockSSM, resetAllMocks} from '../mocks/aws.js';
 
 describe('AWS Clients', () => {
     beforeEach(() => {
@@ -123,24 +122,6 @@ describe('AWS Clients', () => {
 
             const result = await ssmClient.send(command);
             expect(result.Parameter?.Value).toBe('secret-value');
-        });
-    });
-
-    describe('STS Client', () => {
-        it('should get caller identity', async () => {
-            const mockIdentity = {
-                UserId: 'AIDAI23456789',
-                Account: '123456789012',
-                Arn: 'arn:aws:iam::123456789012:user/test-user',
-            };
-
-            mockSTS.on(GetCallerIdentityCommand).resolves(mockIdentity);
-
-            const command = new GetCallerIdentityCommand({});
-            const result = await stsClient.send(command);
-
-            expect(result.Account).toBe('123456789012');
-            expect(result.Arn).toContain('test-user');
         });
     });
 });

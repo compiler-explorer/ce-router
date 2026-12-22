@@ -527,12 +527,4 @@ export class CompilerExplorerRouter {
     public getApp(): Application {
         return this.app;
     }
-
-    public getWebSocketManager(): WebSocketManager {
-        return this.wsManager;
-    }
-
-    public getResultWaiter(): ResultWaiter {
-        return this.resultWaiter;
-    }
 }
