@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/compiler-explorer/ce-router/compare/0.17.0...0.18.0) (2026-12-23)
+
+
+### Features
+
+* give the request id in error responses ([#68](https://github.com/compiler-explorer/ce-router/issues/68)) ([5cc2f4c](https://github.com/compiler-explorer/ce-router/commit/5cc2f4c7ca8c2b67f9215f3cc8e49d400f09105b))
+
 ## [0.17.0](https://github.com/compiler-explorer/ce-router/compare/0.16.2...0.17.0) (2026-12-22)
 
 
