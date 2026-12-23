@@ -1,4 +1,5 @@
 import {describe, expect, it} from 'vitest';
+import {withRequestId} from '../../src/lib/logger.js';
 import {createErrorResponse, createSuccessResponse, generateGuid, parseRequestBody} from '../../src/utils/index.js';
 
 describe('Utility functions', () => {
@@ -77,6 +78,11 @@ describe('Utility functions', () => {
             expect(JSON.parse(response.body)).toEqual({
                 error: 'Test error message',
             });
+        });
+
+        it('should quote the request id', () => {
+            const response = withRequestId('an-id', () => createErrorResponse(500, 'Broken'));
+            expect(JSON.parse(response.body)).toEqual({error: 'Broken', requestId: 'an-id'});
         });
     });
 

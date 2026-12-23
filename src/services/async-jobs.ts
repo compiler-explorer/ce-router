@@ -214,7 +214,7 @@ export class AsyncJobs {
         }
         if (!record) {
             // Unknown and expired look the same on purpose.
-            sendApiResponse(res, createErrorResponse(404, 'No such job: it may have expired'));
+            res.status(404).json({error: 'No such job: it may have expired'});
         } else if (record.state === 'done') {
             // A forwarded response may carry the target's own caching headers, which mustn't make a poll cacheable.
             const headers = Object.fromEntries(
