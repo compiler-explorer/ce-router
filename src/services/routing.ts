@@ -118,10 +118,17 @@ async function readRoutingTable(compilerId: string, key: string): Promise<Routin
     }
 }
 
-export async function lookupCompilerRouting(compilerId: string): Promise<RoutingInfo> {
+/**
+ * Where a compiler's request goes. A chained request (one naming an upstream compile) for another environment's
+ * compiler stays in this environment: that environment hasn't the upstream's compiler, so our workers resolve the
+ * upstream and send it the result.
+ */
+export async function lookupCompilerRouting(compilerId: string, chained = false): Promise<RoutingInfo> {
     // The table holds every environment's compilers.
     const key = `${getEnvironmentName()}#${compilerId}`;
-    return resolveRouting(routingCache.get(key) ?? (await readRoutingTable(compilerId, key)));
+    const decision = routingCache.get(key) ?? (await readRoutingTable(compilerId, key));
+    const elsewhere = decision.type === 'queue' && decision.queueEnvironment !== getEnvironmentName();
+    return resolveRouting(chained && elsewhere ? decisionFromItem() : decision);
 }
 
 /**

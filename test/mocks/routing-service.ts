@@ -4,12 +4,15 @@ import {CompileRequest} from '../../src/utils/index.js';
 export class MockRoutingService {
     private routingTable = new Map<string, RoutingInfo>();
     private sentRequests: CompileRequest[] = [];
+    /** Whether each lookup was for a chained request, in order. */
+    readonly chainedLookups: boolean[] = [];
 
     setRouting(compilerid: string, routingInfo: RoutingInfo): void {
         this.routingTable.set(compilerid, routingInfo);
     }
 
-    async lookupCompilerRouting(compilerid: string): Promise<RoutingInfo> {
+    async lookupCompilerRouting(compilerid: string, chained = false): Promise<RoutingInfo> {
+        this.chainedLookups.push(chained);
         const routing = this.routingTable.get(compilerid);
         if (routing) {
             return routing;
@@ -38,5 +41,6 @@ export class MockRoutingService {
     reset(): void {
         this.routingTable.clear();
         this.sentRequests = [];
+        this.chainedLookups.length = 0;
     }
 }

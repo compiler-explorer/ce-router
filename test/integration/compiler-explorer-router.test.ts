@@ -258,6 +258,28 @@ describe('CompilerExplorerRouter', () => {
                 router.getMockResultWaiter().waitForResult = originalWaitForResult;
             });
 
+            it('should tell routing which requests are chained', async () => {
+                const originalWaitForResult = router.getMockResultWaiter().waitForResult;
+                router.getMockResultWaiter().waitForResult = async () => ({code: 0});
+                const upstream = {compiler: 'cppfront', lang: 'cpp2', source: 'main: () = {}'};
+
+                for (const compilerOptions of [{}, {upstream}]) {
+                    await request(app)
+                        .post('/api/compiler/vcpp/compile')
+                        .set('Accept', 'application/json')
+                        .send({source: '', options: {compilerOptions}})
+                        .expect(200);
+                }
+                await request(app)
+                    .post('/api/compiler/vcpp/compile')
+                    .set('Content-Type', 'text/plain')
+                    .send('upstream');
+
+                expect(router.getMockRoutingService().chainedLookups).toEqual([false, true, false]);
+
+                router.getMockResultWaiter().waitForResult = originalWaitForResult;
+            });
+
             it('should handle compilation timeout', async () => {
                 router.setShouldTimeout(true);
 

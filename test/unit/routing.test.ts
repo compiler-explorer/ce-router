@@ -428,6 +428,20 @@ describe('Routing Service - S3 Overflow', () => {
             expect((await lookupCompilerRouting('nvcc')).type).toBe('url');
         });
 
+        it("should keep a chained request for another environment's compiler in this one", async () => {
+            mockSSM.on(GetParameterCommand).resolves({Parameter: {Value: 'blue'}});
+            mockDynamoDB.on(GetItemCommand).resolves({
+                Item: {
+                    routingType: {S: 'queue'},
+                    queueName: {S: 'winprod-compilation-queue'},
+                    queueEnvironment: {S: 'winprod'},
+                },
+            });
+
+            expect((await lookupCompilerRouting('msvc')).target).toContain('/winprod-compilation-queue-blue.fifo');
+            expect((await lookupCompilerRouting('msvc', true)).target).toContain('/test-compilation-queue-blue.fifo');
+        });
+
         it('should not resolve a colour for a URL-routed compiler', async () => {
             mockSSM.on(GetParameterCommand).resolves({Parameter: {Value: 'blue'}});
             mockDynamoDB.on(GetItemCommand).resolves({

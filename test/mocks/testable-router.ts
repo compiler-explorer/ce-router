@@ -24,8 +24,8 @@ export class TestableCompilerExplorerRouter extends CompilerExplorerRouter {
     }
 
     // Override the routing lookup method to use our mock
-    protected async getRoutingInfo(compilerid: string): Promise<RoutingInfo> {
-        return this.mockRoutingService.lookupCompilerRouting(compilerid);
+    protected async getRoutingInfo(compilerid: string, chained: boolean): Promise<RoutingInfo> {
+        return this.mockRoutingService.lookupCompilerRouting(compilerid, chained);
     }
 
     // Override the SQS sending to use our mock
