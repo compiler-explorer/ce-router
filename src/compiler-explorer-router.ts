@@ -312,7 +312,9 @@ export class CompilerExplorerRouter {
             const cachedResult = this.compilationCache?.lookup(request);
 
             // Determine routing strategy for this compiler
-            const routingInfo = await this.getRoutingInfo(request.compilerId);
+            // Only a JSON body, which Express has already parsed, can name an upstream.
+            const chained = typeof sentBody === 'object' && !!sentBody.options?.compilerOptions?.upstream;
+            const routingInfo = await this.getRoutingInfo(request.compilerId, chained);
 
             if (routingInfo.type === 'url') {
                 return await this.handleUrlRouting(request, routingInfo.target);
@@ -333,8 +335,8 @@ export class CompilerExplorerRouter {
         }
     }
 
-    protected async getRoutingInfo(compilerid: string): Promise<RoutingInfo> {
-        return lookupCompilerRouting(compilerid);
+    protected async getRoutingInfo(compilerid: string, chained: boolean): Promise<RoutingInfo> {
+        return lookupCompilerRouting(compilerid, chained);
     }
 
     protected async sendToQueue(request: CompileRequest, queueUrl: string): Promise<void> {
