@@ -60,6 +60,25 @@ export interface RequestStatus {
     queueDepth?: number;
 }
 
+/** A request to compile, or to build a project, as the router passes it on. */
+export interface CompileRequest {
+    guid: string;
+    compilerId: string;
+    body: string;
+    /**
+     * The build system to build a project with, or undefined for a plain single-file compilation. Passed on
+     * unvalidated: which build systems exist is the backend's business, and the router is not deployed in lockstep
+     * with it.
+     */
+    buildSystem: string | undefined;
+    headers: Record<string, string | string[]>;
+    queryStringParameters: Record<string, string>;
+    /** Asks the worker for status frames while the request is under way. */
+    wantsStatus: boolean;
+    /** How long the router waits for the result of a queued request. */
+    timeoutSeconds: number;
+}
+
 export interface CompilationResult {
     guid?: string;
     s3Key?: string;

@@ -2,7 +2,7 @@ import {GetObjectCommand, NoSuchKey, S3Client} from '@aws-sdk/client-s3';
 import axios from 'axios';
 import {logger} from '../lib/logger.js';
 import {compilationCacheCounter} from '../lib/metrics.js';
-import {CompilationResult} from '../utils/index.js';
+import {CompilationResult, CompileRequest} from '../utils/index.js';
 import {s3Client as defaultS3Client} from './aws-clients.js';
 import {
     COMPILER_CACHE_INFO_FIELDS,
@@ -102,13 +102,8 @@ export class CompilationCache {
      * doesn't hold it, because the request is one this can't build the worker's key for, or because looking failed.
      * Never throws.
      */
-    async lookup(
-        compilerId: string,
-        body: string,
-        buildSystem: string | undefined,
-        headers: Record<string, string | string[]>,
-        queryStringParameters: Record<string, string>,
-    ): Promise<CompilationResult | null> {
+    async lookup(request: CompileRequest): Promise<CompilationResult | null> {
+        const {compilerId} = request;
         const catalogue = this.catalogue;
         if (!catalogue) {
             compilationCacheCounter.inc({result: 'skipped', reason: 'no-compiler-list'});
@@ -117,8 +112,7 @@ export class CompilationCache {
 
         let hash: string;
         try {
-            const message = buildQueueMessage('', compilerId, body, buildSystem, headers, queryStringParameters);
-            const outcome = buildCompilationCacheKey(message, buildSystem, catalogue);
+            const outcome = buildCompilationCacheKey(buildQueueMessage(request), catalogue);
             if ('skip' in outcome) {
                 compilationCacheCounter.inc({result: 'skipped', reason: outcome.skip});
                 logger.debug(`Compilation cache check skipped for ${compilerId}: ${outcome.skip}`);

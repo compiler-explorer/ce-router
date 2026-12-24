@@ -3,7 +3,7 @@ import {PutObjectCommand} from '@aws-sdk/client-s3';
 import {GetQueueAttributesCommand, SendMessageCommand} from '@aws-sdk/client-sqs';
 import {GetParameterCommand} from '@aws-sdk/client-ssm';
 import {currentRequestId, logger} from '../lib/logger.js';
-import {CMAKE_BUILD_SYSTEM, parseRequestBody} from '../utils/index.js';
+import {CMAKE_BUILD_SYSTEM, CompileRequest, parseRequestBody} from '../utils/index.js';
 import {dynamoDBClient, region, s3Client, sqsClient, ssmClient} from './aws-clients.js';
 
 // The active colour of each environment, as last read from SSM. A queue may belong to a different environment from
@@ -146,16 +146,9 @@ export function clearRoutingCaches(): void {
  * The message a worker is sent for a request: the request body's own fields, with the router's around and after them.
  * The compilation cache check builds its key from this too, because it is what the worker builds its key from.
  */
-export function buildQueueMessage(
-    guid: string,
-    compilerId: string,
-    body: string,
-    buildSystem: string | undefined,
-    headers: Record<string, string | string[]>,
-    queryStringParameters: Record<string, string>,
-    wantsStatus = false,
-    resultWaitMs?: number,
-): Record<string, any> {
+export function buildQueueMessage(request: CompileRequest): Record<string, any> {
+    const {guid, compilerId, body, buildSystem, headers, queryStringParameters} = request;
+
     // Parse body based on content type
     const contentType = (headers['content-type'] || headers['Content-Type'] || '') as string;
     const requestData = parseRequestBody(body, contentType);
@@ -193,15 +186,13 @@ export function buildQueueMessage(
     messageBody.files = messageBody.files || [];
     messageBody.executeParameters = messageBody.executeParameters || {};
 
-    // Asks the worker for status frames while the request is under way. Set after the merge, like buildSystem: only a
-    // router that can tell them from the result may ask for them, never the request body.
-    if (wantsStatus) messageBody.wantsStatus = true;
+    // Set after the merge, like buildSystem: only the router may say these, never the request body.
+    if (request.wantsStatus) messageBody.wantsStatus = true;
     else delete messageBody.wantsStatus;
-
-    // How long the router waits for the result, from when it queues the request, so that the worker knows when its
-    // result can no longer reach anyone. Set after the merge for the same reason.
-    if (resultWaitMs === undefined) delete messageBody.resultWaitMs;
-    else messageBody.resultWaitMs = resultWaitMs;
+    // Tells the worker when its result can no longer reach anyone. It counts this from the message's SentTimestamp, a
+    // little after our own wait starts, so it may keep a result a moment longer than anyone listens. Never shorter,
+    // which would drop a result someone is still waiting for.
+    messageBody.resultWaitMs = request.timeoutSeconds * 1000;
 
     // The id the worker marks its log lines with, so that they can be found along with ours.
     const requestId = currentRequestId();
@@ -211,31 +202,13 @@ export function buildQueueMessage(
     return messageBody;
 }
 
-export async function sendToSqs(
-    guid: string,
-    compilerId: string,
-    body: string,
-    buildSystem: string | undefined,
-    headers: Record<string, string | string[]>,
-    queryStringParameters: Record<string, string>,
-    queueUrl: string,
-    wantsStatus = false,
-    resultWaitMs?: number,
-): Promise<void> {
+export async function sendToSqs(request: CompileRequest, queueUrl: string): Promise<void> {
     if (!queueUrl) {
         throw new Error('No queue URL available');
     }
 
-    const messageBody = buildQueueMessage(
-        guid,
-        compilerId,
-        body,
-        buildSystem,
-        headers,
-        queryStringParameters,
-        wantsStatus,
-        resultWaitMs,
-    );
+    const {guid, compilerId} = request;
+    const messageBody = buildQueueMessage(request);
 
     try {
         const messageJson = JSON.stringify(messageBody);

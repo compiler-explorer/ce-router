@@ -21,6 +21,7 @@ import {
     CMAKE_BUILD_SYSTEM,
     CORS_HEADERS,
     CompilationResult,
+    CompileRequest,
     createErrorResponse,
     createSuccessResponse,
     edgeRequestId,
@@ -282,11 +283,7 @@ export class CompilerExplorerRouter {
         await this.asyncJobs.handleGet(String(req.params.jobId), res);
     }
 
-    /**
-     * Works out the response to a compilation request. `buildSystem` is the build system the project is to be built
-     * with, or undefined for a plain single-file compilation. The id is passed through unvalidated: which build systems
-     * exist is the backend's business, and the router is not deployed in lockstep with it. Never rejects.
-     */
+    /** Works out the response to a compilation request. Never rejects. */
     private async compile(
         req: CompilerRequest,
         timeoutSeconds: number,
@@ -294,49 +291,40 @@ export class CompilerExplorerRouter {
         statuses?: RequestStatusFeed,
     ): Promise<StoredResponse> {
         try {
-            // Generate unique GUID for this request immediately
-            const guid = generateGuid();
-            const {compilerid} = req.params;
             // Express leaves req.body undefined when the request has no body.
             const sentBody = req.body ?? '';
-            const body = typeof sentBody === 'string' ? sentBody : JSON.stringify(sentBody);
-            const headers = req.headers;
-            const queryStringParameters = req.query as Record<string, string>;
+            const request: CompileRequest = {
+                guid: generateGuid(),
+                compilerId: req.params.compilerid,
+                body: typeof sentBody === 'string' ? sentBody : JSON.stringify(sentBody),
+                buildSystem,
+                headers: req.headers as Record<string, string | string[]>,
+                queryStringParameters: req.query as Record<string, string>,
+                wantsStatus: statuses !== undefined,
+                timeoutSeconds,
+            };
 
-            logger.info(`Accepted ${buildSystem ?? 'compile'} request for ${compilerid}, guid ${guid}`);
-            logger.debug('Content-Type:', headers['content-type']);
+            logger.info(`Accepted ${buildSystem ?? 'compile'} request for ${request.compilerId}, guid ${request.guid}`);
+            logger.debug('Content-Type:', req.headers['content-type']);
 
             // Looked up while routing is being worked out, so that a miss costs next to nothing.
             // Never rejects.
-            const cachedResult: Promise<CompilationResult | null> = this.compilationCache
-                ? this.compilationCache.lookup(
-                      compilerid,
-                      body,
-                      buildSystem,
-                      headers as Record<string, string | string[]>,
-                      queryStringParameters,
-                  )
-                : Promise.resolve(null);
+            const cachedResult = this.compilationCache?.lookup(request);
 
             // Determine routing strategy for this compiler
-            const routingInfo = await this.getRoutingInfo(compilerid);
+            const routingInfo = await this.getRoutingInfo(request.compilerId);
 
             if (routingInfo.type === 'url') {
-                return await this.handleUrlRouting(compilerid, body, buildSystem, headers, routingInfo);
+                return await this.handleUrlRouting(request, routingInfo.target);
             }
+
             return await this.handleQueueRouting(
-                guid,
-                compilerid,
-                body,
-                buildSystem,
-                headers,
-                queryStringParameters,
-                routingInfo,
+                request,
+                routingInfo.target,
                 cachedResult,
                 // Negotiated by Express rather than by matching the header ourselves, so
                 // this agrees with the compilation endpoint served directly.
                 req.accepts(['text', 'json']) === 'json',
-                timeoutSeconds,
                 statuses,
             );
         } catch (error) {
@@ -349,46 +337,15 @@ export class CompilerExplorerRouter {
         return lookupCompilerRouting(compilerid);
     }
 
-    protected async sendToQueue(
-        guid: string,
-        compilerid: string,
-        body: string,
-        buildSystem: string | undefined,
-        headers: Record<string, string | string[]>,
-        queryStringParameters: Record<string, string>,
-        queueUrl: string,
-        wantsStatus = false,
-        resultWaitMs?: number,
-    ): Promise<void> {
-        return sendToSqs(
-            guid,
-            compilerid,
-            body,
-            buildSystem,
-            headers,
-            queryStringParameters,
-            queueUrl,
-            wantsStatus,
-            resultWaitMs,
-        );
+    protected async sendToQueue(request: CompileRequest, queueUrl: string): Promise<void> {
+        return sendToSqs(request, queueUrl);
     }
 
-    private async handleUrlRouting(
-        compilerid: string,
-        body: string,
-        buildSystem: string | undefined,
-        headers: any,
-        routingInfo: RoutingInfo,
-    ): Promise<StoredResponse> {
+    private async handleUrlRouting(request: CompileRequest, targetUrl: string): Promise<StoredResponse> {
+        const {compilerId} = request;
         try {
-            logger.debug(`Starting URL forwarding for ${compilerid} to ${routingInfo.target}`);
-            const response = await forwardToEnvironmentUrl(
-                compilerid,
-                routingInfo.target,
-                body,
-                buildSystem,
-                headers as Record<string, string | string[]>,
-            );
+            logger.debug(`Starting URL forwarding for ${compilerId} to ${targetUrl}`);
+            const response = await forwardToEnvironmentUrl(request, targetUrl);
 
             logger.debug(
                 `Got response from forwardToEnvironmentUrl: status=${response.statusCode}, body length=${response.body.length}`,
@@ -406,7 +363,7 @@ export class CompilerExplorerRouter {
                 logger.warn(`Response body size ${bodyLength} bytes exceeds 1MB - may cause ALB issues`);
             }
 
-            logger.info(`Forwarded response for ${compilerid} with status ${response.statusCode}`);
+            logger.info(`Forwarded response for ${compilerId} with status ${response.statusCode}`);
             return {statusCode: response.statusCode, headers: responseHeaders, body: response.body, raw: true};
         } catch (error) {
             logger.error('URL forwarding error:', error);
@@ -415,21 +372,14 @@ export class CompilerExplorerRouter {
     }
 
     private async handleQueueRouting(
-        guid: string,
-        compilerid: string,
-        body: string,
-        buildSystem: string | undefined,
-        headers: any,
-        queryStringParameters: Record<string, string>,
-        routingInfo: RoutingInfo,
-        cachedResult: Promise<CompilationResult | null>,
+        request: CompileRequest,
+        queueUrl: string,
+        cachedResult: Promise<CompilationResult | null> | undefined,
         wantsJson: boolean,
-        timeoutSeconds: number,
         statuses: RequestStatusFeed | undefined,
     ): Promise<StoredResponse> {
-        // Queue-based routing
-        const queueUrl = routingInfo.target;
-        const filterAnsi = queryStringParameters.filterAnsi === 'true';
+        const {guid} = request;
+        const filterAnsi = request.queryStringParameters.filterAnsi === 'true';
 
         const cached = await cachedResult;
         if (cached) {
@@ -453,26 +403,13 @@ export class CompilerExplorerRouter {
         // has somewhere to go.
         const pendingResult = this.resultWaiter.waitForResult(
             guid,
-            timeoutSeconds,
+            request.timeoutSeconds,
             statuses && (status => statuses.update(status)),
         );
         // It can time out while the queue call is still in flight, before anything awaits it.
         pendingResult.catch(() => {});
         try {
-            await this.sendToQueue(
-                guid,
-                compilerid,
-                body,
-                buildSystem,
-                headers as Record<string, string | string[]>,
-                queryStringParameters,
-                queueUrl,
-                statuses !== undefined,
-                // The worker counts this from the message's SentTimestamp, a little after the wait above started, so
-                // it may keep a result a moment longer than anyone listens. Never shorter, which would drop a result
-                // someone is still waiting for.
-                timeoutSeconds * 1000,
-            );
+            await this.sendToQueue(request, queueUrl);
         } catch (error) {
             this.resultWaiter.cancel(guid);
             logger.error('SQS error:', error);

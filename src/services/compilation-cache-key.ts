@@ -107,14 +107,10 @@ export class CompilerCatalogue {
  * The key the worker would look the queued message up under, or why the request isn't checked.
  *
  * @param message what the worker is sent: see buildQueueMessage in routing.ts.
- * @param buildSystem the build system of a project build, which never reads this cache.
  */
-export function buildCompilationCacheKey(
-    message: Record<string, any>,
-    buildSystem: string | undefined,
-    catalogue: CompilerCatalogue,
-): CacheKeyOutcome {
-    if (buildSystem || message.buildSystem || message.isCMake) return {skip: 'build'};
+export function buildCompilationCacheKey(message: Record<string, any>, catalogue: CompilerCatalogue): CacheKeyOutcome {
+    // A project build never reads this cache.
+    if (message.buildSystem || message.isCMake) return {skip: 'build'};
     // Non-JSON requests are parsed with the compiler's default filters, so their key depends on the compiler.
     if (!isPlainObject(message.headers) || !isJsonContentType(message.headers['content-type'])) {
         return {skip: 'not-json'};
