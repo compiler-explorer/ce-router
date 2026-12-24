@@ -1,6 +1,7 @@
 import {CompilerExplorerRouter, CompilerExplorerRouterConfig} from '../../src/compiler-explorer-router.js';
 import {RoutingInfo} from '../../src/services/routing.js';
 import {WebSocketManager} from '../../src/services/websocket-manager.js';
+import {CompileRequest} from '../../src/utils/index.js';
 import {MockResultWaiter} from './result-waiter.js';
 import {MockRoutingService} from './routing-service.js';
 
@@ -8,9 +9,6 @@ export class TestableCompilerExplorerRouter extends CompilerExplorerRouter {
     private mockRoutingService: MockRoutingService;
     private mockResultWaiter: MockResultWaiter;
     private mockWsManager: MockWebSocketManager;
-    /** Whether each request queued so far asked for status frames. */
-    readonly queuedWantsStatus: boolean[] = [];
-    readonly queuedResultWaitMs: (number | undefined)[] = [];
 
     constructor(config: CompilerExplorerRouterConfig = {}, mockWebSocketManager?: WebSocketManager) {
         // Create mock services
@@ -31,28 +29,8 @@ export class TestableCompilerExplorerRouter extends CompilerExplorerRouter {
     }
 
     // Override the SQS sending to use our mock
-    protected async sendToQueue(
-        guid: string,
-        compilerid: string,
-        body: string,
-        buildSystem: string | undefined,
-        headers: Record<string, string | string[]>,
-        queryStringParameters: Record<string, string>,
-        queueUrl: string,
-        wantsStatus = false,
-        resultWaitMs?: number,
-    ): Promise<void> {
-        this.queuedWantsStatus.push(wantsStatus);
-        this.queuedResultWaitMs.push(resultWaitMs);
-        return this.mockRoutingService.sendToSqs(
-            guid,
-            compilerid,
-            body,
-            buildSystem,
-            headers,
-            queryStringParameters,
-            queueUrl,
-        );
+    protected async sendToQueue(request: CompileRequest, queueUrl: string): Promise<void> {
+        return this.mockRoutingService.sendToSqs(request, queueUrl);
     }
 
     /** What the compilation queue's depth reads as; a rejection makes the count fail. */

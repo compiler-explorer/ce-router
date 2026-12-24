@@ -1,6 +1,6 @@
 import axios from 'axios';
 import {logger} from '../lib/logger.js';
-import {CMAKE_BUILD_SYSTEM} from '../utils/index.js';
+import {CMAKE_BUILD_SYSTEM, CompileRequest} from '../utils/index.js';
 
 export interface ForwardResponse {
     statusCode: number;
@@ -102,13 +102,8 @@ export function filterResponseHeaders(headers: Record<string, string>): Record<s
 }
 
 /** Forwards a request to a URL-routed compiler, at whichever endpoint of it the request asked for. */
-export async function forwardToEnvironmentUrl(
-    compilerId: string,
-    targetUrl: string,
-    body: string,
-    buildSystem: string | undefined,
-    headers: Record<string, string | string[]>,
-): Promise<ForwardResponse> {
+export async function forwardToEnvironmentUrl(request: CompileRequest, targetUrl: string): Promise<ForwardResponse> {
+    const {compilerId, body, buildSystem, headers} = request;
     try {
         const fullUrl = buildForwardUrl(targetUrl, buildSystem);
 

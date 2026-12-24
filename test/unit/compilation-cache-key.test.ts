@@ -7,6 +7,7 @@ import {
     splitArguments,
 } from '../../src/services/compilation-cache-key.js';
 import {buildQueueMessage} from '../../src/services/routing.js';
+import {compileRequest} from '../mocks/compile-request.js';
 
 // The requests and hashes here are copied from compiler-explorer's test/compilation-cache-key-tests.ts, section "with a
 // real CompilerInfo, matching what a dev instance computed". The hashes are what a CE instance looked these requests up
@@ -167,8 +168,8 @@ function keyFor(
     } = {},
 ) {
     const bodyString = typeof body === 'string' ? body : JSON.stringify(body);
-    const message = buildQueueMessage('a-guid', compilerId, bodyString, buildSystem, headers, {});
-    return buildCompilationCacheKey(message, buildSystem, cat);
+    const message = buildQueueMessage(compileRequest({compilerId, body: bodyString, buildSystem, headers}));
+    return buildCompilationCacheKey(message, cat);
 }
 
 function hashFor(compilerId: string, body: unknown) {

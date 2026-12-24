@@ -4,11 +4,12 @@ import request from 'supertest';
 import {afterEach, beforeEach, describe, expect, it} from 'vitest';
 import {compilationCacheCounter, metricsRegistry} from '../../src/lib/metrics.js';
 import {CompilationCache, compilerListUrlFor} from '../../src/services/compilation-cache.js';
+import {compileRequest} from '../mocks/compile-request.js';
 import {TestableCompilerExplorerRouter} from '../mocks/testable-router.js';
 
 const SOURCE = 'int main() { return 42; }';
 const BODY = {source: SOURCE, options: {userArguments: '-O2', filters: {intel: true}}, lang: 'c++'};
-const JSON_HEADERS = {'content-type': 'application/json'};
+const REQUEST = compileRequest({compilerId: 'g161', body: JSON.stringify(BODY)});
 const STORED = {
     code: 0,
     asm: [{text: 'mov eax, 42'}],
@@ -45,7 +46,7 @@ describe('CompilationCache', () => {
 
     it('answers a hit with the stored result, marked as coming from the cache, without its S3 location', async () => {
         mockS3.on(GetObjectCommand).resolves(storedEntry(STORED));
-        const result = await cacheWithCompilers().lookup('g161', JSON.stringify(BODY), undefined, JSON_HEADERS, {});
+        const result = await cacheWithCompilers().lookup(REQUEST);
         expect(result).toMatchObject({code: 0, asm: [{text: 'mov eax, 42'}], retreivedFromCache: true});
         expect(result).not.toHaveProperty('s3Key');
         expect(result).not.toHaveProperty('s3Prefix');
@@ -57,26 +58,26 @@ describe('CompilationCache', () => {
 
     it('treats a missing entry as a miss', async () => {
         mockS3.on(GetObjectCommand).rejects(new NoSuchKey({message: 'nope', $metadata: {}}));
-        expect(await cacheWithCompilers().lookup('g161', JSON.stringify(BODY), undefined, JSON_HEADERS, {})).toBeNull();
+        expect(await cacheWithCompilers().lookup(REQUEST)).toBeNull();
         expect(await counts()).toEqual({'miss/': 1});
     });
 
     it('treats any other failure as a miss, counted apart', async () => {
         mockS3.on(GetObjectCommand).rejects(new Error('access denied'));
-        expect(await cacheWithCompilers().lookup('g161', JSON.stringify(BODY), undefined, JSON_HEADERS, {})).toBeNull();
+        expect(await cacheWithCompilers().lookup(REQUEST)).toBeNull();
         expect(await counts()).toEqual({'error/lookup': 1});
     });
 
     it('does not look when it cannot build the key, and says why', async () => {
         const body = JSON.stringify({...BODY, options: {...BODY.options, filters: {execute: true}}});
-        expect(await cacheWithCompilers().lookup('g161', body, undefined, JSON_HEADERS, {})).toBeNull();
+        expect(await cacheWithCompilers().lookup({...REQUEST, body})).toBeNull();
         expect(mockS3.commandCalls(GetObjectCommand)).toHaveLength(0);
         expect(await counts()).toEqual({'skipped/execute': 1});
     });
 
     it('does not look before it has the compiler list', async () => {
         const cache = new CompilationCache({compilerListUrl: 'unused', s3Client: s3});
-        expect(await cache.lookup('g161', JSON.stringify(BODY), undefined, JSON_HEADERS, {})).toBeNull();
+        expect(await cache.lookup(REQUEST)).toBeNull();
         expect(mockS3.commandCalls(GetObjectCommand)).toHaveLength(0);
         expect(await counts()).toEqual({'skipped/no-compiler-list': 1});
     });
@@ -95,7 +96,7 @@ describe('CompilationCache', () => {
         fail = true;
         await cache.refresh();
         mockS3.on(GetObjectCommand).resolves(storedEntry(STORED));
-        expect(await cache.lookup('g161', JSON.stringify(BODY), undefined, JSON_HEADERS, {})).not.toBeNull();
+        expect(await cache.lookup(REQUEST)).not.toBeNull();
     });
 
     it('names each environment its own compiler list', () => {

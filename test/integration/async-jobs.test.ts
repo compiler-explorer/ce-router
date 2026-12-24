@@ -117,7 +117,10 @@ describe('Asynchronous requests', () => {
             .send({source: 'x'})
             .expect(200);
         expect(waits).toEqual([5, 300]);
-        expect(router.queuedResultWaitMs).toEqual([5000, 300000]);
+        expect(router.getMockRoutingService().getSentRequests()).toMatchObject([
+            {timeoutSeconds: 5},
+            {timeoutSeconds: 300},
+        ]);
     });
 
     it('asks for statuses only for asynchronous requests, and its polls say the latest', async () => {
@@ -135,7 +138,7 @@ describe('Asynchronous requests', () => {
             .expect(202);
         const location = accepted.headers.location;
         await vi.waitFor(() => expect(report).toBeDefined());
-        expect(router.queuedWantsStatus).toEqual([true]);
+        expect(router.getMockRoutingService().getSentRequests()).toMatchObject([{wantsStatus: true}]);
 
         report?.({state: 'waiting-for-host', queueDepth: 3});
         await vi.waitFor(async () => {
@@ -156,7 +159,10 @@ describe('Asynchronous requests', () => {
 
         router.getMockResultWaiter().waitForResult = async () => ({...result});
         await request(router.getApp()).post('/api/compiler/g132/compile').send({source: 'x'}).expect(200);
-        expect(router.queuedWantsStatus).toEqual([true, false]);
+        expect(router.getMockRoutingService().getSentRequests()).toMatchObject([
+            {wantsStatus: true},
+            {wantsStatus: false},
+        ]);
     });
 
     it('says a queued request is queued, how deep the queue is, and then what the worker says', async () => {

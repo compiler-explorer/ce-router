@@ -13,6 +13,7 @@ import {
     sendToSqs,
 } from '../../src/services/routing.js';
 import {mockDynamoDB, mockS3, mockSQS, mockSSM, resetAllMocks} from '../mocks/aws.js';
+import {compileRequest} from '../mocks/compile-request.js';
 
 describe('Routing Service - S3 Overflow', () => {
     beforeEach(() => {
@@ -30,11 +31,7 @@ describe('Routing Service - S3 Overflow', () => {
     });
 
     describe('sendToSqs', () => {
-        const mockGuid = 'test-guid-123';
-        const mockCompilerId = 'gcc-12';
         const mockQueueUrl = 'https://sqs.us-east-1.amazonaws.com/123456789/test-queue.fifo';
-        const mockHeaders = {'content-type': 'application/json'};
-        const mockQueryParams = {};
 
         it('should send small messages directly to SQS without S3', async () => {
             // Create a small message
@@ -50,7 +47,7 @@ describe('Routing Service - S3 Overflow', () => {
             });
 
             // Call the function
-            await sendToSqs(mockGuid, mockCompilerId, smallBody, undefined, mockHeaders, mockQueryParams, mockQueueUrl);
+            await sendToSqs(compileRequest({body: smallBody}), mockQueueUrl);
 
             // Verify SQS was called
             const sqsCalls = mockSQS.commandCalls(SendMessageCommand);
@@ -60,8 +57,8 @@ describe('Routing Service - S3 Overflow', () => {
             const sentMessage = JSON.parse(sqsCalls[0].args[0].input.MessageBody as string);
             expect(sentMessage.source).toBe('int main() { return 0; }');
             expect(sentMessage.options).toEqual(['-O2']);
-            expect(sentMessage.guid).toBe(mockGuid);
-            expect(sentMessage.compilerId).toBe(mockCompilerId);
+            expect(sentMessage.guid).toBe('test-guid-123');
+            expect(sentMessage.compilerId).toBe('gcc-12');
             expect(sentMessage.type).toBeUndefined(); // Should NOT have type: 's3-overflow'
 
             // Verify S3 was NOT called
@@ -76,8 +73,8 @@ describe('Routing Service - S3 Overflow', () => {
 
             const smallBody = JSON.stringify({source: 'int main() {}'});
             const largeBody = JSON.stringify({source: 'x'.repeat(2000)});
-            await sendToSqs('guid-a', mockCompilerId, smallBody, undefined, mockHeaders, mockQueryParams, mockQueueUrl);
-            await sendToSqs('guid-b', mockCompilerId, largeBody, undefined, mockHeaders, mockQueryParams, mockQueueUrl);
+            await sendToSqs(compileRequest({guid: 'guid-a', body: smallBody}), mockQueueUrl);
+            await sendToSqs(compileRequest({guid: 'guid-b', body: largeBody}), mockQueueUrl);
 
             const inputs = mockSQS.commandCalls(SendMessageCommand).map(call => call.args[0].input);
             expect(inputs.map(input => input.MessageGroupId)).toEqual(['guid-a', 'guid-b']);
@@ -107,9 +104,7 @@ describe('Routing Service - S3 Overflow', () => {
             });
 
             // Call the function
-            await withRequestId('an-id', () =>
-                sendToSqs(mockGuid, mockCompilerId, largeBody, undefined, mockHeaders, mockQueryParams, mockQueueUrl),
-            );
+            await withRequestId('an-id', () => sendToSqs(compileRequest({body: largeBody}), mockQueueUrl));
 
             // Verify S3 was called
             const s3Calls = mockS3.commandCalls(PutObjectCommand);
@@ -124,7 +119,7 @@ describe('Routing Service - S3 Overflow', () => {
             // Verify the actual data was uploaded to S3
             const uploadedData = JSON.parse(s3Input.Body as string);
             expect(uploadedData.source).toBe(largeSource);
-            expect(uploadedData.guid).toBe(mockGuid);
+            expect(uploadedData.guid).toBe('test-guid-123');
 
             // Verify SQS was called with S3 reference
             const sqsCalls = mockSQS.commandCalls(SendMessageCommand);
@@ -133,9 +128,9 @@ describe('Routing Service - S3 Overflow', () => {
             // Verify the SQS message contains S3 reference (not actual data)
             const sentMessage = JSON.parse(sqsCalls[0].args[0].input.MessageBody as string);
             expect(sentMessage.type).toBe('s3-overflow');
-            expect(sentMessage.guid).toBe(mockGuid);
+            expect(sentMessage.guid).toBe('test-guid-123');
             expect(sentMessage.requestId).toBe('an-id');
-            expect(sentMessage.compilerId).toBe(mockCompilerId);
+            expect(sentMessage.compilerId).toBe('gcc-12');
             expect(sentMessage.s3Bucket).toBe('temp-storage.godbolt.org');
             expect(sentMessage.s3Key).toMatch(/^sqs-overflow\/test\/\d{4}-\d{2}-\d{2}\/test-guid-123\.json$/);
             expect(sentMessage.originalSize).toBeGreaterThan(1024);
@@ -161,7 +156,7 @@ describe('Routing Service - S3 Overflow', () => {
             mockSQS.on(SendMessageCommand).resolves({MessageId: 'msg-789'});
 
             // Call the function
-            await sendToSqs('custom-guid', 'clang-15', body, undefined, mockHeaders, mockQueryParams, mockQueueUrl);
+            await sendToSqs(compileRequest({guid: 'custom-guid', body}), mockQueueUrl);
 
             // Verify S3 was called with custom configuration
             const s3Calls = mockS3.commandCalls(PutObjectCommand);
@@ -182,27 +177,10 @@ describe('Routing Service - S3 Overflow', () => {
             // Set threshold to a specific size
             process.env.SQS_MAX_MESSAGE_SIZE = '5000';
 
-            // Create a message exactly at the threshold
-            // We need to account for the full message structure, not just the source
-            const testData = {source: 'a'.repeat(100), options: []};
-            const fullMessage = {
-                guid: mockGuid,
-                compilerId: mockCompilerId,
-                isCMake: false,
-                headers: mockHeaders,
-                queryStringParameters: mockQueryParams,
-                source: testData.source,
-                options: [],
-                filters: {},
-                backendOptions: {},
-                tools: [],
-                libraries: [],
-                files: [],
-                executeParameters: {},
-            };
-
-            // Calculate exact size and adjust source to be exactly at threshold
-            const baseSize = Buffer.byteLength(JSON.stringify({...fullMessage, source: ''}), 'utf8');
+            // Create a message exactly at the threshold, counting everything the router adds to the source
+            const emptyBody = JSON.stringify({source: '', options: []});
+            const emptyMessage = JSON.stringify(buildQueueMessage(compileRequest({body: emptyBody})));
+            const baseSize = Buffer.byteLength(emptyMessage, 'utf8');
             const sourceSize = 5000 - baseSize;
             const exactBody = JSON.stringify({source: 'z'.repeat(sourceSize), options: []});
 
@@ -210,7 +188,7 @@ describe('Routing Service - S3 Overflow', () => {
             mockSQS.on(SendMessageCommand).resolves({MessageId: 'exact-msg'});
 
             // Call the function
-            await sendToSqs(mockGuid, mockCompilerId, exactBody, undefined, mockHeaders, mockQueryParams, mockQueueUrl);
+            await sendToSqs(compileRequest({body: exactBody}), mockQueueUrl);
 
             // Message at exactly the threshold should go directly to SQS
             const sqsCalls = mockSQS.commandCalls(SendMessageCommand);
@@ -226,15 +204,11 @@ describe('Routing Service - S3 Overflow', () => {
     });
 
     describe('sendToSqs build system field', () => {
-        const mockGuid = 'test-guid-123';
-        const mockCompilerId = 'gcc-12';
         const mockQueueUrl = 'https://sqs.us-east-1.amazonaws.com/123456789/test-queue.fifo';
-        const mockHeaders = {'content-type': 'application/json'};
-        const mockQueryParams = {};
 
-        async function sentMessageFor(buildSystem: string | undefined, body = '{"source": "int main(){}"}') {
+        async function sentMessageFor(buildSystem: string | undefined, body = compileRequest().body) {
             mockSQS.on(SendMessageCommand).resolves({MessageId: 'msg-123'});
-            await sendToSqs(mockGuid, mockCompilerId, body, buildSystem, mockHeaders, mockQueryParams, mockQueueUrl);
+            await sendToSqs(compileRequest({buildSystem, body}), mockQueueUrl);
             const sqsCalls = mockSQS.commandCalls(SendMessageCommand);
             return JSON.parse(sqsCalls[0].args[0].input.MessageBody as string);
         }
@@ -554,32 +528,21 @@ describe('Routing Service - S3 Overflow', () => {
     });
 });
 
-describe('Asking a worker for status frames', () => {
-    const headers = {'content-type': 'application/json'};
-
-    it('is only for a router that asked, never for the request body', () => {
+describe('Fields that only the router may set, never the request body', () => {
+    it('asks for status frames only when the request wants them', () => {
         const body = JSON.stringify({source: 'x', wantsStatus: true});
-        expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}, true).wantsStatus).toBe(true);
-        expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}).wantsStatus).toBeUndefined();
+        expect(buildQueueMessage(compileRequest({body, wantsStatus: true})).wantsStatus).toBe(true);
+        expect(buildQueueMessage(compileRequest({body})).wantsStatus).toBeUndefined();
     });
-});
 
-describe('Telling a worker how long the router waits', () => {
-    const headers = {'content-type': 'application/json'};
-
-    it('is only for the router to say, never the request body', () => {
+    it('tells the worker how long the router waits', () => {
         const body = JSON.stringify({source: 'x', resultWaitMs: 999999});
-        expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}, false, 60000).resultWaitMs).toBe(60000);
-        expect(buildQueueMessage('g', 'gcc', body, undefined, headers, {}).resultWaitMs).toBeUndefined();
+        expect(buildQueueMessage(compileRequest({body, timeoutSeconds: 60})).resultWaitMs).toBe(60000);
     });
-});
 
-describe('Telling a worker the request id', () => {
-    const headers = {'content-type': 'application/json'};
-
-    it('is only for the router to say, never the request body', () => {
+    it('tells the worker the request id', () => {
         const body = JSON.stringify({source: 'x', requestId: 'from-the-body'});
-        const build = () => buildQueueMessage('g', 'gcc', body, undefined, headers, {}).requestId;
+        const build = () => buildQueueMessage(compileRequest({body})).requestId;
         expect(withRequestId('from-the-router', build)).toBe('from-the-router');
         expect(build()).toBeUndefined();
     });

@@ -237,7 +237,7 @@ describe('CompilerExplorerRouter', () => {
                 });
 
                 expect(router.getMockRoutingService().getSentRequests()).toMatchObject([
-                    {compilerid: 'r1900', buildSystem: 'cargo'},
+                    {compilerId: 'r1900', buildSystem: 'cargo'},
                 ]);
 
                 router.getMockResultWaiter().waitForResult = originalWaitForResult;
