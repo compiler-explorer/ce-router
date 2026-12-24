@@ -26,7 +26,6 @@ export class MockRoutingService {
         return {
             type: 'queue',
             target: 'https://sqs.us-east-1.amazonaws.com/123456789/test-queue.fifo',
-            environment: 'test',
         };
     }
 

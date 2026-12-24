@@ -314,7 +314,7 @@ describe('CompilerExplorerRouter', () => {
             });
 
             it('stops waiting when the job cannot be queued', async () => {
-                router.setRouting('g132', {type: 'queue', target: 'https://sqs.example/fail', environment: 'test'});
+                router.setRouting('g132', {type: 'queue', target: 'https://sqs.example/fail'});
 
                 const response = await request(app)
                     .post('/api/compiler/g132/compile')
@@ -352,7 +352,6 @@ describe('CompilerExplorerRouter', () => {
                 router.setRouting('url-compiler', {
                     type: 'url',
                     target: 'http://example.com',
-                    environment: 'test',
                 });
 
                 // Note: This test would require mocking the HTTP forwarder
@@ -370,7 +369,6 @@ describe('CompilerExplorerRouter', () => {
                 router.setRouting('url-compiler', {
                     type: 'url',
                     target: 'http://127.0.0.1:1',
-                    environment: 'test',
                 });
                 router.setShouldFailSubscribe(true);
 

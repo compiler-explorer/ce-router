@@ -1,4 +1,4 @@
-import {GetItemCommand} from '@aws-sdk/client-dynamodb';
+import {AttributeValue, GetItemCommand} from '@aws-sdk/client-dynamodb';
 import {PutObjectCommand} from '@aws-sdk/client-s3';
 import {GetQueueAttributesCommand, SendMessageCommand} from '@aws-sdk/client-sqs';
 import {GetParameterCommand} from '@aws-sdk/client-ssm';
@@ -17,36 +17,20 @@ const activeColorCache = new Map<string, {color: string; timestamp: number}>();
 // missed /admin/clear-cache costs at most that cache's TTL instead of lasting forever.
 const routingCache = new Map<string, RoutingDecision>();
 
-interface RoutingDecision {
-    type: 'url' | 'queue';
-    environment: string;
-    targetUrl?: string;
-    // Absent for queue routing means the environment's own coloured queue.
-    queueName?: string;
-    // The environment that owns the queue, if it isn't the router's own. Its active colour picks the queue's colour.
-    queueEnvironment?: string;
-}
+type RoutingDecision =
+    | {type: 'url'; targetUrl: string}
+    // The active colour of `queueEnvironment`, which owns the queue, completes the queue's name.
+    | {type: 'queue'; queueName: string; queueEnvironment: string};
 
 export interface RoutingInfo {
     type: 'url' | 'queue';
     target: string;
-    environment: string;
 }
+
+const QUEUE_URL_PREFIX = 'https://sqs.us-east-1.amazonaws.com/052730242331/';
 
 function getEnvironmentName(): string {
     return process.env.ENVIRONMENT_NAME || 'unknown';
-}
-
-function getBlueQueueUrl(): string {
-    const env = getEnvironmentName();
-    const defaultUrl = `https://sqs.us-east-1.amazonaws.com/052730242331/${env}-compilation-queue-blue.fifo`;
-    return process.env[`SQS_QUEUE_URL_BLUE_${env.toUpperCase()}`] || process.env.SQS_QUEUE_URL_BLUE || defaultUrl;
-}
-
-function getGreenQueueUrl(): string {
-    const env = getEnvironmentName();
-    const defaultUrl = `https://sqs.us-east-1.amazonaws.com/052730242331/${env}-compilation-queue-green.fifo`;
-    return process.env[`SQS_QUEUE_URL_GREEN_${env.toUpperCase()}`] || process.env.SQS_QUEUE_URL_GREEN || defaultUrl;
 }
 
 function getOverflowConfig() {
@@ -96,147 +80,48 @@ async function getActiveColor(environmentName: string): Promise<string> {
     }
 }
 
-async function getColoredQueueUrl(): Promise<string> {
-    const activeColor = await getActiveColor(getEnvironmentName());
-    const queueUrl = activeColor === 'green' ? getGreenQueueUrl() : getBlueQueueUrl();
-
-    if (!queueUrl) {
-        throw new Error(`Queue URL for active color '${activeColor}' not configured in environment variables`);
-    }
-
-    logger.info(`Using ${activeColor} queue: ${queueUrl}`);
-    return queueUrl;
-}
-
-function buildQueueUrl(queueName: string, activeColor: string): string {
-    // Get the active color's queue URL as template
-    const templateUrl = activeColor === 'green' ? getGreenQueueUrl() : getBlueQueueUrl();
-    if (!templateUrl) {
-        throw new Error(`Queue URL for active color '${activeColor}' not configured in environment variables`);
-    }
-
-    // Extract the base URL (everything before the last slash)
-    const lastSlashIndex = templateUrl.lastIndexOf('/');
-    if (lastSlashIndex === -1) {
-        throw new Error('Invalid queue URL format');
-    }
-
-    const baseUrl = templateUrl.substring(0, lastSlashIndex + 1);
-
-    // If queueName doesn't have a color suffix, add the active color
-    let finalQueueName = queueName;
-    if (!queueName.includes('-blue') && !queueName.includes('-green')) {
-        finalQueueName = queueName.replace('.fifo', '') + `-${activeColor}`;
-    }
-
-    // Ensure queue name has .fifo suffix
-    const fifoQueueName = finalQueueName.endsWith('.fifo') ? finalQueueName : finalQueueName + '.fifo';
-
-    return baseUrl + fifoQueueName;
-}
-
 async function resolveRouting(decision: RoutingDecision): Promise<RoutingInfo> {
-    if (decision.type === 'url') {
-        return {type: 'url', target: decision.targetUrl || '', environment: decision.environment};
-    }
+    if (decision.type === 'url') return {type: 'url', target: decision.targetUrl};
 
-    const queueUrl = decision.queueName
-        ? buildQueueUrl(decision.queueName, await getActiveColor(decision.queueEnvironment || getEnvironmentName()))
-        : await getColoredQueueUrl();
-    return {type: 'queue', target: queueUrl, environment: decision.environment};
+    const color = await getActiveColor(decision.queueEnvironment);
+    return {type: 'queue', target: `${QUEUE_URL_PREFIX}${decision.queueName}-${color}.fifo`};
 }
 
-function getCompilerRoutingTableName(): string {
-    return process.env.COMPILER_ROUTING_TABLE || 'CompilerRouting';
+/** What a row of the routing table says. A compiler with no row goes to the queue of this router's environment. */
+function decisionFromItem(item?: Record<string, AttributeValue>): RoutingDecision {
+    if (item?.routingType?.S === 'url' && item.targetUrl?.S) return {type: 'url', targetUrl: item.targetUrl.S};
+
+    const environmentName = getEnvironmentName();
+    return {
+        type: 'queue',
+        queueName: item?.queueName?.S || `${environmentName}-compilation-queue`,
+        queueEnvironment: item?.queueEnvironment?.S || environmentName,
+    };
 }
 
-function decisionFromItem(compilerId: string, item: Record<string, any> | undefined): RoutingDecision {
-    const environment = item ? item.environment?.S || '' : 'unknown';
-    const targetUrl = item?.routingType?.S === 'url' ? item.targetUrl?.S : undefined;
-
-    if (targetUrl) {
-        logger.info(`Compiler ${compilerId} routed to URL: ${targetUrl}`);
-        return {type: 'url', targetUrl, environment};
+async function readRoutingTable(compilerId: string, key: string): Promise<RoutingDecision> {
+    try {
+        const {Item: item} = await dynamoDBClient.send(
+            new GetItemCommand({
+                TableName: process.env.COMPILER_ROUTING_TABLE || 'CompilerRouting',
+                Key: {compilerId: {S: key}},
+            }),
+        );
+        const decision = decisionFromItem(item);
+        logger.info(`Compiler ${compilerId} ${item ? 'is' : "isn't"} in the routing table: using`, decision);
+        routingCache.set(key, decision);
+        return decision;
+    } catch (error) {
+        // Not cached, so the next request looks again.
+        logger.warn(`Failed to lookup routing for compiler ${compilerId}:`, error);
+        return decisionFromItem();
     }
-
-    const queueName = item?.routingType?.S === 'url' ? undefined : item?.queueName?.S;
-    if (queueName) {
-        logger.info(`Compiler ${compilerId} routed to queue: ${queueName}`);
-        return {type: 'queue', queueName, environment, queueEnvironment: item?.queueEnvironment?.S};
-    }
-
-    if (item) {
-        logger.info(`Compiler ${compilerId} routed to colored queue (no queueName in DynamoDB)`);
-    } else {
-        logger.info(`No routing found for compiler ${compilerId}, using colored queue`);
-    }
-    return {type: 'queue', environment};
 }
 
 export async function lookupCompilerRouting(compilerId: string): Promise<RoutingInfo> {
-    try {
-        // Create composite key with environment prefix for isolation
-        const environmentName = getEnvironmentName();
-        const compositeKey = `${environmentName}#${compilerId}`;
-
-        // Check cache first
-        const cacheKey = compositeKey;
-        const cachedDecision = routingCache.get(cacheKey);
-        if (cachedDecision) {
-            logger.debug(`Routing cache hit for compiler: ${compilerId}`);
-            return resolveRouting(cachedDecision);
-        }
-
-        // Look up compiler in DynamoDB routing table using composite key
-        logger.debug(`DynamoDB routing lookup start for compiler: ${compilerId}`);
-        const response = await dynamoDBClient.send(
-            new GetItemCommand({
-                TableName: getCompilerRoutingTableName(),
-                Key: {
-                    compilerId: {S: compositeKey},
-                },
-            }),
-        );
-
-        let item = response.Item;
-
-        if (item) {
-            logger.debug(`DynamoDB routing lookup end for compiler: ${compilerId}, using composite key`);
-        } else {
-            // Fallback: try old format (without environment prefix) for backward compatibility
-            logger.debug(`Composite key not found for ${compositeKey}, trying legacy format`);
-            const fallbackResponse = await dynamoDBClient.send(
-                new GetItemCommand({
-                    TableName: getCompilerRoutingTableName(),
-                    Key: {
-                        compilerId: {S: compilerId},
-                    },
-                }),
-            );
-
-            item = fallbackResponse.Item;
-            if (item) {
-                logger.warn(`Using legacy routing entry for ${compilerId} - consider migration`);
-                logger.debug(`DynamoDB routing lookup end for compiler: ${compilerId}, using fallback: found`);
-            } else {
-                logger.debug(`DynamoDB routing lookup end for compiler: ${compilerId}, using fallback: not found`);
-            }
-        }
-
-        const decision = decisionFromItem(compilerId, item);
-        routingCache.set(cacheKey, decision);
-        logger.debug(`Routing lookup complete for compiler: ${compilerId}`);
-        return resolveRouting(decision);
-    } catch (error) {
-        // On any error, fall back to colored queue
-        logger.warn(`Failed to lookup routing for compiler ${compilerId}:`, error);
-        const queueUrl = await getColoredQueueUrl();
-        return {
-            type: 'queue',
-            target: queueUrl,
-            environment: 'unknown',
-        };
-    }
+    // The table holds every environment's compilers.
+    const key = `${getEnvironmentName()}#${compilerId}`;
+    return resolveRouting(routingCache.get(key) ?? (await readRoutingTable(compilerId, key)));
 }
 
 /**
