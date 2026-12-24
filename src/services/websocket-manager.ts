@@ -39,9 +39,7 @@ export class WebSocketManager extends EventEmitter {
     private pingTimer?: NodeJS.Timeout;
     private pongTimer?: NodeJS.Timeout;
     private lastActivityTime = 0;
-    private lastPongTime = 0;
     private isClosing = false;
-    private subscriptions = new Set<string>();
     private pendingSubscriptions = new Map<string, number>();
     private subscribeWaitMs: number;
     private subscribeAckTimeoutMs: number;
@@ -86,6 +84,10 @@ export class WebSocketManager extends EventEmitter {
             this.ws.on('message', (data: WebSocket.Data) => {
                 const messageString = data.toString();
 
+                // Any inbound frame proves the connection is alive, so cancel any
+                // pending pong-timeout even if we never see the pong itself.
+                this.recordActivity();
+
                 // The events server implements keepalive at the application level:
                 // it replies to a "ping" text frame with a "pong" text frame. This
                 // is required because API Gateway WebSocket APIs do not surface
@@ -93,15 +95,10 @@ export class WebSocketManager extends EventEmitter {
                 // ws.ping()/the 'pong' event would never get a response. Treat the
                 // "pong" text message as our liveness signal.
                 if (messageString.trim() === 'pong') {
-                    this.lastPongTime = Date.now();
-                    this.recordActivity();
                     this.emit('pong');
                     return;
                 }
 
-                // Any inbound frame proves the connection is alive, so cancel any
-                // pending pong-timeout even if we never see the pong itself.
-                this.recordActivity();
                 if (messageString.startsWith('subscribed: ')) {
                     this.ackWaiters.get(messageString.substring(12))?.();
                     return;
@@ -110,18 +107,12 @@ export class WebSocketManager extends EventEmitter {
                     const message = JSON.parse(messageString);
                     this.emit('message', message);
                 } catch (error) {
-                    const trimmed = messageString.trim();
                     // Log the full message content for debugging
                     logger.warn(
                         `WebSocket received non-JSON message: "${messageString}" (length: ${messageString.length})`,
                     );
-                    // Only emit error if it looks like it should be JSON (starts with { or [ or contains JSON-like patterns)
-                    if (
-                        trimmed.startsWith('{') ||
-                        trimmed.startsWith('[') ||
-                        trimmed.includes('{') ||
-                        trimmed.includes('[')
-                    ) {
+                    // Only emit error if it looks like it should be JSON
+                    if (/[{[]/.test(messageString)) {
                         this.emit('error', new Error(`Failed to parse message: ${error}`));
                     }
                     // Otherwise, silently ignore non-JSON messages (might be ping/pong, control frames, etc.)
@@ -162,7 +153,6 @@ export class WebSocketManager extends EventEmitter {
                 // default 'application' mode we ignore it and rely on the "pong"
                 // text message instead (handled above).
                 if (this.pingMode === PingMode.Control) {
-                    this.lastPongTime = Date.now();
                     this.recordActivity();
                     this.emit('pong');
                 }
@@ -199,7 +189,6 @@ export class WebSocketManager extends EventEmitter {
      * wait a minute for its result anyway.
      */
     async subscribe(topic: string): Promise<void> {
-        this.subscriptions.add(topic);
         this.pendingSubscriptions.set(topic, Date.now());
         try {
             await this.waitUntilConnected(this.subscribeWaitMs);
@@ -215,7 +204,6 @@ export class WebSocketManager extends EventEmitter {
         } catch (error) {
             // Undo the bookkeeping: a later reconnect resubscribes whatever is still pending,
             // and this caller has already been given an error and is not listening any more.
-            this.subscriptions.delete(topic);
             this.pendingSubscriptions.delete(topic);
             throw error;
         }
@@ -270,7 +258,6 @@ export class WebSocketManager extends EventEmitter {
     }
 
     unsubscribe(topic: string): Promise<void> {
-        this.subscriptions.delete(topic);
         this.pendingSubscriptions.delete(topic);
         return this.send(`unsubscribe: ${topic}`);
     }
@@ -280,7 +267,6 @@ export class WebSocketManager extends EventEmitter {
         this.stopPing();
         this.resolveConnectionWaiters(new Error('WebSocket is closing'));
         for (const waiter of [...this.ackWaiters.values()]) waiter(new Error('WebSocket is closing'));
-        this.subscriptions.clear();
         this.pendingSubscriptions.clear();
 
         if (this.ws) {
@@ -378,16 +364,8 @@ export class WebSocketManager extends EventEmitter {
         return this.maxReconnectAttempts;
     }
 
-    getSubscriptions(): Set<string> {
-        return new Set(this.subscriptions);
-    }
-
     getLastActivityTime(): number {
         return this.lastActivityTime;
-    }
-
-    getLastPongTime(): number {
-        return this.lastPongTime;
     }
 
     sendAck(guid: string): Promise<void> {

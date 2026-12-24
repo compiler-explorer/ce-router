@@ -7,31 +7,13 @@ import {mockS3} from '../mocks/aws.js';
 
 // Mock WebSocketManager
 class MockWebSocketManager extends EventEmitter {
-    private subscriptions = new Set<string>();
+    async subscribe(_topic: string): Promise<void> {}
 
-    async subscribe(topic: string): Promise<void> {
-        this.subscriptions.add(topic);
-        return Promise.resolve();
-    }
+    async unsubscribe(_topic: string): Promise<void> {}
 
-    async unsubscribe(topic: string): Promise<void> {
-        this.subscriptions.delete(topic);
-        return Promise.resolve();
-    }
-
-    isConnected(): boolean {
-        return true;
-    }
-
-    async sendAck(_guid: string): Promise<void> {
-        return Promise.resolve();
-    }
+    async sendAck(_guid: string): Promise<void> {}
 
     markSubscriptionReceived(_guid: string): void {}
-
-    getSubscriptions(): Set<string> {
-        return new Set(this.subscriptions);
-    }
 
     simulateMessage(message: any): void {
         this.emit('message', message);
@@ -146,6 +128,21 @@ describe('ResultWaiter', () => {
             expect(await result).toMatchObject({code: 0});
             expect(mockS3.commandCalls(GetObjectCommand)[0].args[0].input.Key).toEqual(expectedKey);
         });
+    });
+
+    it('unsubscribes a request that times out, even if the socket is down', async () => {
+        vi.useFakeTimers();
+        try {
+            const unsubscribeSpy = vi.spyOn(mockWsManager, 'unsubscribe').mockRejectedValue(new Error('not connected'));
+            const assertion = expect(resultWaiter.waitForResult('late-guid', 60)).rejects.toThrow('No response received');
+
+            await vi.advanceTimersByTimeAsync(60_000);
+
+            await assertion;
+            expect(unsubscribeSpy).toHaveBeenCalledWith('late-guid');
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     describe('cancel', () => {

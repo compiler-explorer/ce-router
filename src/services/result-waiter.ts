@@ -35,73 +35,52 @@ export class ResultWaiter {
         });
     }
 
-    private async handleMessage(message: any) {
-        try {
-            // Check if this is a compilation result message with a GUID
-            if (message && typeof message === 'object' && message.guid) {
-                const guid = message.guid;
-                const subscription = this.subscriptions.get(guid);
+    private async handleMessage(message: any): Promise<void> {
+        const guid = message?.guid;
+        if (!guid) return;
+        const subscription = this.subscriptions.get(guid);
 
-                // Results never have a type; anything that does is not the result, and is not acknowledged either: a
-                // worker only waits for an acknowledgement of its result.
-                if (message.type !== undefined) {
-                    if (message.type === 'status' && subscription?.onStatus) {
-                        const {state, queueDepth} = message;
-                        subscription.onStatus({state, ...(queueDepth !== undefined && {queueDepth})});
-                    }
-                    return;
-                }
-
-                if (subscription) {
-                    logger.debug(`Received result for GUID: ${guid}`);
-                    clearTimeout(subscription.timeout);
-
-                    // Send acknowledgment immediately upon receiving the result
-                    try {
-                        if (this.wsManager.isConnected()) {
-                            await this.wsManager.sendAck(guid);
-                            logger.debug(`Sent acknowledgment for GUID: ${guid}`);
-                        }
-                    } catch (ackError) {
-                        logger.warn(`Failed to send acknowledgment for GUID ${guid}:`, ackError);
-                    }
-
-                    // Mark subscription as received to remove from pending list
-                    this.wsManager.markSubscriptionReceived(guid);
-
-                    try {
-                        const resolvedMessage = await this.resolveS3FileIfNeeded(message);
-                        subscription.resolve(resolvedMessage as CompilationResult);
-                    } catch (error) {
-                        logger.error(`Failed to resolve S3 files for GUID: ${guid}:`, error);
-                        subscription.resolve(message as CompilationResult);
-                    }
-
-                    this.subscriptions.delete(guid);
-                    this.rememberServed(guid);
-
-                    // Send unsubscribe command to free server resources
-                    try {
-                        if (this.wsManager.isConnected()) {
-                            logger.debug(`WebSocket unsubscribe sending for GUID: ${guid}`);
-                            await this.wsManager.unsubscribe(guid);
-                        }
-                    } catch (unsubError) {
-                        logger.warn(`Failed to send unsubscribe for GUID ${guid}:`, unsubError);
-                    }
-                } else if (this.servedGuids.has(guid)) {
-                    logger.info(`Acknowledging retransmission of already-served GUID: ${guid}`);
-                    try {
-                        if (this.wsManager.isConnected()) {
-                            await this.wsManager.sendAck(guid);
-                        }
-                    } catch (ackError) {
-                        logger.warn(`Failed to acknowledge retransmission of GUID ${guid}:`, ackError);
-                    }
-                }
+        // Results never have a type; anything that does is not the result, and is not acknowledged either: a
+        // worker only waits for an acknowledgement of its result.
+        if (message.type !== undefined) {
+            if (message.type === 'status' && subscription?.onStatus) {
+                const {state, queueDepth} = message;
+                subscription.onStatus({state, ...(queueDepth !== undefined && {queueDepth})});
             }
+            return;
+        }
+
+        if (!subscription) {
+            if (this.servedGuids.has(guid)) {
+                logger.info(`Acknowledging retransmission of already-served GUID: ${guid}`);
+                await this.acknowledge(guid);
+            }
+            return;
+        }
+
+        logger.debug(`Received result for GUID: ${guid}`);
+        clearTimeout(subscription.timeout);
+        // Before fetching a large result, so that the worker needn't wait for that.
+        await this.acknowledge(guid);
+        this.wsManager.markSubscriptionReceived(guid);
+
+        subscription.resolve(await this.resolveS3FileIfNeeded(message));
+        await this.finish(guid);
+    }
+
+    /** Stop listening for a guid whose result has arrived or is too late, but go on acknowledging retransmissions. */
+    private async finish(guid: string): Promise<void> {
+        this.subscriptions.delete(guid);
+        this.rememberServed(guid);
+        await this.unsubscribe(guid);
+    }
+
+    private async acknowledge(guid: string): Promise<void> {
+        try {
+            await this.wsManager.sendAck(guid);
+            logger.debug(`Sent acknowledgment for GUID: ${guid}`);
         } catch (error) {
-            logger.error('Error handling WebSocket message:', error);
+            logger.warn(`Failed to send acknowledgment for GUID ${guid}:`, error);
         }
     }
 
@@ -164,16 +143,7 @@ export class ResultWaiter {
         return new Promise<CompilationResult>((resolve, reject) => {
             // Set up timeout
             const timeout = setTimeout(async () => {
-                this.subscriptions.delete(guid);
-                this.rememberServed(guid);
-                // Send unsubscribe on timeout
-                try {
-                    if (this.wsManager.isConnected()) {
-                        await this.wsManager.unsubscribe(guid);
-                    }
-                } catch (error) {
-                    logger.warn(`Failed to unsubscribe on timeout for GUID ${guid}:`, error);
-                }
+                await this.finish(guid);
                 reject(new Error(`No response received within ${timeoutSeconds} seconds for GUID: ${guid}`));
             }, timeoutSeconds * 1000);
 
@@ -201,12 +171,12 @@ export class ResultWaiter {
         this.unsubscribe(guid);
     }
 
-    async unsubscribe(guid: string): Promise<void> {
+    private async unsubscribe(guid: string): Promise<void> {
         try {
             await this.wsManager.unsubscribe(guid);
             logger.debug(`Unsubscribed from WebSocket for GUID: ${guid}`);
         } catch (error) {
-            logger.error(`Failed to unsubscribe from WebSocket for GUID ${guid}:`, error);
+            logger.warn(`Failed to unsubscribe from WebSocket for GUID ${guid}:`, error);
         }
     }
 
@@ -214,12 +184,7 @@ export class ResultWaiter {
      * Check if a compilation result needs S3 resolution and fetch complete data if so
      * Detects lightweight messages with s3Key field that are missing typical result data
      */
-    private async resolveS3FileIfNeeded(message: any): Promise<any> {
-        // Only process objects that could be compilation results
-        if (!message || typeof message !== 'object' || Array.isArray(message)) {
-            return message;
-        }
-
+    private async resolveS3FileIfNeeded(message: any): Promise<CompilationResult> {
         // Check if this message has an s3Key field
         if (!message.s3Key) {
             return message;
