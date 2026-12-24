@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.19.0](https://github.com/compiler-explorer/ce-router/compare/0.18.0...0.19.0) (2026-12-24)
+
+
+### Features
+
+* keep a chained request for another environment's compiler in this environment ([#73](https://github.com/compiler-explorer/ce-router/issues/73)) ([0079603](https://github.com/compiler-explorer/ce-router/commit/0079603bcb4ddcfa13a01b608ab278fe38eb1724))
+
+
+### Bug Fixes
+
+* use the AWS clients' region for the queue URLs ([#76](https://github.com/compiler-explorer/ce-router/issues/76)) ([27d81e7](https://github.com/compiler-explorer/ce-router/commit/27d81e75d71d77609f925c9ce51d25229121a659))
+
 ## [0.18.0](https://github.com/compiler-explorer/ce-router/compare/0.17.0...0.18.0) (2026-12-23)
 
 
