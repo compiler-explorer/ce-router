@@ -83,13 +83,12 @@ describe('WebSocketManager', () => {
             await manager.subscribe('topic1');
             await manager.subscribe('topic2');
 
-            let subscriptions = manager.getSubscriptions();
+            const subscriptions = (manager as any).pendingSubscriptions;
             expect(subscriptions.has('topic1')).toBe(true);
             expect(subscriptions.has('topic2')).toBe(true);
 
             await manager.unsubscribe('topic1');
 
-            subscriptions = manager.getSubscriptions();
             expect(subscriptions.has('topic1')).toBe(false);
             expect(subscriptions.has('topic2')).toBe(true);
         });
@@ -198,7 +197,7 @@ describe('WebSocketManager', () => {
             ((manager as any).ws as MockWebSocket).autoAck = false;
 
             await expect(manager.subscribe('guid-silent')).rejects.toThrow('not acknowledged within 20ms');
-            expect(manager.getSubscriptions().has('guid-silent')).toBe(false);
+            expect((manager as any).pendingSubscriptions.has('guid-silent')).toBe(false);
         });
 
         it('is settled by the resubscription after a reconnect', async () => {
@@ -349,7 +348,6 @@ describe('WebSocketManager', () => {
 
             expect(timeoutSpy).not.toHaveBeenCalled();
             expect(pongSpy).toHaveBeenCalled();
-            expect(hbManager.getLastPongTime()).toBeGreaterThan(0);
         });
 
         it('should not emit a "pong" text reply as a regular message', async () => {
@@ -433,7 +431,9 @@ describe('WebSocketManager', () => {
 
             try {
                 const timeoutSpy = vi.fn();
+                const pongSpy = vi.fn();
                 controlManager.on('heartbeat-timeout', timeoutSpy);
+                controlManager.on('pong', pongSpy);
 
                 await controlManager.connect();
                 const ws = (controlManager as any).ws as MockWebSocket;
@@ -443,7 +443,7 @@ describe('WebSocketManager', () => {
                 clearInterval(pongInterval);
 
                 expect(timeoutSpy).not.toHaveBeenCalled();
-                expect(controlManager.getLastPongTime()).toBeGreaterThan(0);
+                expect(pongSpy).toHaveBeenCalled();
             } finally {
                 controlManager.close();
             }
@@ -470,7 +470,7 @@ describe('WebSocketManager', () => {
             manager.close();
 
             expect(manager.isConnected()).toBe(false);
-            expect(manager.getSubscriptions().size).toBe(0);
+            expect((manager as any).pendingSubscriptions.size).toBe(0);
         });
 
         it('should not reconnect after explicit close', async () => {
@@ -552,7 +552,7 @@ describe('WebSocketManager: subscribing while the socket is down', () => {
         // Long reconnectInterval on purpose: this only passes because the first retry is
         // immediate, which is what makes a routine two-hour close cheap instead of costly.
         await expect(manager.subscribe('some-guid')).resolves.toBeUndefined();
-        expect(manager.getSubscriptions()).toContain('some-guid');
+        expect((manager as any).pendingSubscriptions.has('some-guid')).toBe(true);
         manager.close();
     });
 
@@ -568,7 +568,7 @@ describe('WebSocketManager: subscribing while the socket is down', () => {
         await expect(manager.subscribe('doomed-guid')).rejects.toThrow(/did not reconnect/);
         // Left behind, a reconnect would resubscribe on behalf of a caller that has already
         // been given an error and gone away.
-        expect(manager.getSubscriptions()).not.toContain('doomed-guid');
+        expect((manager as any).pendingSubscriptions.has('doomed-guid')).toBe(false);
         manager.close();
     });
 });

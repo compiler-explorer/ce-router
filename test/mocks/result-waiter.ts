@@ -14,11 +14,6 @@ export class MockResultWaiter {
         console.log(`Mock subscribed to: ${guid}`);
     }
 
-    async unsubscribe(guid: string): Promise<void> {
-        this.subscriptions.delete(guid);
-        console.log(`Mock unsubscribed from: ${guid}`);
-    }
-
     cancel(guid: string): void {
         this.subscriptions.delete(guid);
     }

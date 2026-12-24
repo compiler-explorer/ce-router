@@ -82,7 +82,6 @@ export class TestableCompilerExplorerRouter extends CompilerExplorerRouter {
 // Mock WebSocket Manager for testing
 class MockWebSocketManager extends WebSocketManager {
     private mockConnected = false;
-    private mockSubscriptions = new Set<string>();
     private mockReconnectAttempts = 0;
     private mockMaxReconnectAttempts = 10;
 
@@ -97,7 +96,6 @@ class MockWebSocketManager extends WebSocketManager {
 
     close(): void {
         this.mockConnected = false;
-        this.mockSubscriptions.clear();
         this.emit('disconnected', {code: 1000, reason: 'Normal closure'});
     }
 
@@ -106,22 +104,8 @@ class MockWebSocketManager extends WebSocketManager {
         console.log('Mock WebSocket send:', data);
     }
 
-    async subscribe(topic: string): Promise<void> {
-        this.mockSubscriptions.add(topic);
-        console.log(`Mock WebSocket subscribed to: ${topic}`);
-    }
-
-    async unsubscribe(topic: string): Promise<void> {
-        this.mockSubscriptions.delete(topic);
-        console.log(`Mock WebSocket unsubscribed from: ${topic}`);
-    }
-
     isConnected(): boolean {
         return this.mockConnected;
-    }
-
-    getSubscriptions(): Set<string> {
-        return new Set(this.mockSubscriptions);
     }
 
     hasExhaustedReconnectAttempts(): boolean {
