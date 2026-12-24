@@ -414,6 +414,32 @@ describe('Routing Service - S3 Overflow', () => {
             expect(result.target).toContain('test-compilation-queue-blue.fifo');
         });
 
+        it("should send a compiler that isn't in the table to its own environment's queue", async () => {
+            mockSSM.on(GetParameterCommand).resolves({Parameter: {Value: 'green'}});
+            mockDynamoDB.on(GetItemCommand).resolves({});
+
+            const target = 'https://sqs.us-east-1.amazonaws.com/052730242331/test-compilation-queue-green.fifo';
+            expect(await lookupCompilerRouting('unheard-of')).toEqual({type: 'queue', target});
+            expect(await lookupCompilerRouting('unheard-of')).toEqual({type: 'queue', target});
+            expect(mockDynamoDB.commandCalls(GetItemCommand)).toHaveLength(1);
+        });
+
+        it('should queue when a routing lookup fails, and look again next time', async () => {
+            mockSSM.on(GetParameterCommand).resolves({Parameter: {Value: 'blue'}});
+            mockDynamoDB
+                .on(GetItemCommand)
+                .rejectsOnce(new Error('throttled'))
+                .resolves({
+                    Item: {
+                        routingType: {S: 'url'},
+                        targetUrl: {S: 'https://godbolt.org/gpu/api/compiler/nvcc/compile'},
+                    },
+                });
+
+            expect((await lookupCompilerRouting('nvcc')).target).toContain('/test-compilation-queue-blue.fifo');
+            expect((await lookupCompilerRouting('nvcc')).type).toBe('url');
+        });
+
         it('should not resolve a colour for a URL-routed compiler', async () => {
             mockSSM.on(GetParameterCommand).resolves({Parameter: {Value: 'blue'}});
             mockDynamoDB.on(GetItemCommand).resolves({
@@ -429,7 +455,6 @@ describe('Routing Service - S3 Overflow', () => {
             expect(result).toEqual({
                 type: 'url',
                 target: 'https://winprod.compiler-explorer.com',
-                environment: '',
             });
             expect(mockSSM.commandCalls(GetParameterCommand)).toHaveLength(0);
         });
@@ -493,11 +518,10 @@ describe('Routing Service - S3 Overflow', () => {
             const initialDynamoDBCalls = mockDynamoDB.commandCalls(GetItemCommand).length;
             expect(initialDynamoDBCalls).toBeGreaterThanOrEqual(1);
 
-            // Second lookup should use cache (fewer or no additional DynamoDB calls)
+            // Second lookup should use cache
             await lookupCompilerRouting('gcc-special');
             const secondCallCount = mockDynamoDB.commandCalls(GetItemCommand).length;
-            // Should be same as before (cache hit) or at most +1 for fallback lookup
-            expect(secondCallCount).toBeLessThanOrEqual(initialDynamoDBCalls + 1);
+            expect(secondCallCount).toBe(initialDynamoDBCalls);
 
             // Clear the cache
             clearRoutingCaches();
