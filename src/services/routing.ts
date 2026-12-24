@@ -4,7 +4,7 @@ import {GetQueueAttributesCommand, SendMessageCommand} from '@aws-sdk/client-sqs
 import {GetParameterCommand} from '@aws-sdk/client-ssm';
 import {currentRequestId, logger} from '../lib/logger.js';
 import {CMAKE_BUILD_SYSTEM, parseRequestBody} from '../utils/index.js';
-import {dynamoDBClient, s3Client, sqsClient, ssmClient} from './aws-clients.js';
+import {dynamoDBClient, region, s3Client, sqsClient, ssmClient} from './aws-clients.js';
 
 // The active colour of each environment, as last read from SSM. A queue may belong to a different environment from
 // the router's own (for example winprod), and that environment changes colour when it is deployed.
@@ -27,7 +27,7 @@ export interface RoutingInfo {
     target: string;
 }
 
-const QUEUE_URL_PREFIX = 'https://sqs.us-east-1.amazonaws.com/052730242331/';
+const QUEUE_URL_PREFIX = `https://sqs.${region}.amazonaws.com/052730242331/`;
 
 function getEnvironmentName(): string {
     return process.env.ENVIRONMENT_NAME || 'unknown';

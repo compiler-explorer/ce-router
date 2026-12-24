@@ -4,6 +4,7 @@ import {GetQueueAttributesCommand, SendMessageCommand} from '@aws-sdk/client-sqs
 import {GetParameterCommand} from '@aws-sdk/client-ssm';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
 import {withRequestId} from '../../src/lib/logger.js';
+import {region} from '../../src/services/aws-clients.js';
 import {
     buildQueueMessage,
     clearRoutingCaches,
@@ -418,10 +419,23 @@ describe('Routing Service - S3 Overflow', () => {
             mockSSM.on(GetParameterCommand).resolves({Parameter: {Value: 'green'}});
             mockDynamoDB.on(GetItemCommand).resolves({});
 
-            const target = 'https://sqs.us-east-1.amazonaws.com/052730242331/test-compilation-queue-green.fifo';
+            const target = `https://sqs.${region}.amazonaws.com/052730242331/test-compilation-queue-green.fifo`;
             expect(await lookupCompilerRouting('unheard-of')).toEqual({type: 'queue', target});
             expect(await lookupCompilerRouting('unheard-of')).toEqual({type: 'queue', target});
             expect(mockDynamoDB.commandCalls(GetItemCommand)).toHaveLength(1);
+        });
+
+        it('should use the queues in the region that AWS_REGION names', async () => {
+            vi.stubEnv('AWS_REGION', 'eu-west-1');
+            vi.resetModules();
+            const {lookupCompilerRouting} = await import('../../src/services/routing.js');
+            vi.unstubAllEnvs();
+            mockSSM.on(GetParameterCommand).resolves({Parameter: {Value: 'green'}});
+            mockDynamoDB.on(GetItemCommand).resolves({});
+
+            const {target} = await lookupCompilerRouting('gcc-12');
+
+            expect(target).toBe('https://sqs.eu-west-1.amazonaws.com/052730242331/test-compilation-queue-green.fifo');
         });
 
         it('should queue when a routing lookup fails, and look again next time', async () => {
