@@ -134,7 +134,9 @@ describe('ResultWaiter', () => {
         vi.useFakeTimers();
         try {
             const unsubscribeSpy = vi.spyOn(mockWsManager, 'unsubscribe').mockRejectedValue(new Error('not connected'));
-            const assertion = expect(resultWaiter.waitForResult('late-guid', 60)).rejects.toThrow('No response received');
+            const assertion = expect(resultWaiter.waitForResult('late-guid', 60)).rejects.toThrow(
+                'No response received',
+            );
 
             await vi.advanceTimersByTimeAsync(60_000);
 
