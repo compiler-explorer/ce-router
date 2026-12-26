@@ -10,7 +10,7 @@ A TypeScript-based router service for Compiler Explorer that handles compilation
 - **S3 overflow support**: Automatic handling of large compilation outputs via S3 storage
 - **Compilation cache check**: A compile request whose result is already in the workers' compilation cache is answered
   from there instead of being queued; hits, misses and skipped checks are counted on `GET /metrics`
-- **Comprehensive logging**: Winston-based structured logging with remote logging support
+- **Comprehensive logging**: Winston-based structured logging with remote logging to Papertrail
 - **CORS support**: Cross-origin request handling for web frontends
 
 ## Development
@@ -79,7 +79,7 @@ node dist/index.js --env prod --websocket wss://custom.websocket.url
 
 | Parameter | Short | Description | Default | Required |
 |-----------|-------|-------------|---------|----------|
-| `--env` | | Environment: `prod`, `beta`, or `staging` | | ✅ |
+| `--env` | | Environment: `prod`, `beta`, or `staging` | | ✅ (or `ENVIRONMENT`) |
 | `--port` | `-p` | Port to run the server on | `10240` | |
 | `--websocket` | `-w` | WebSocket server URL | Environment-specific | |
 | `--logHost` | | Hostname for remote logging | | |
@@ -87,6 +87,7 @@ node dist/index.js --env prod --websocket wss://custom.websocket.url
 | `--sqs-max-size` | | Maximum SQS message size in bytes | `262144` | |
 | `--s3-overflow-bucket` | | S3 bucket for overflow messages | `temp-storage.godbolt.org` | |
 | `--s3-overflow-prefix` | | S3 key prefix for overflow messages | `sqs-overflow/` | |
+| `--ping-mode` | | WebSocket heartbeat: `application` (text messages through the events Lambda) or `control` (protocol pings) | `application` | |
 | `--help` | `-h` | Show help information | | |
 | `--version` | `-V` | Show version number | | |
 
@@ -96,6 +97,8 @@ node dist/index.js --env prod --websocket wss://custom.websocket.url
 - `COMPILATION_CACHE_CHECK=false` turns the compilation cache check off
 - `COMPILER_LIST_URL` overrides where the compiler list for the cache check (ids and aliases) comes from (default: the environment's
   `/api/compilers` on godbolt.org)
+- `ENVIRONMENT`, `PORT`, `WEBSOCKET_URL`, `WEBSOCKET_PING_MODE`, `LOG_HOST` and `LOG_PORT` do the same as the matching CLI parameters.
+  `PORT`, `WEBSOCKET_URL` and `WEBSOCKET_PING_MODE` win over the parameter, and the others are used only without it
 - `ASYNC_JOBS_BUCKET` is where jobs for asynchronous requests are kept, under `jobs/<environment>/` (default:
   `temp-storage.godbolt.org`, whose lifecycle expires them). The router needs to read and write there
 - `ASYNC_MAX_WAIT_SECONDS` caps how long a `Prefer: respond-async, wait=N` request is held before it gets a 202 (default: 25)

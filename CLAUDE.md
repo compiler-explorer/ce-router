@@ -19,7 +19,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Core Services
 - **Express Router Service**: Main HTTP server handling compilation and cmake requests for Compiler Explorer
 - **HTTP Forwarder** (`src/services/http-forwarder.ts`): Direct HTTP forwarding to target URLs with proper header handling
-- **WebSocket Manager** (`src/services/websocket-manager.ts`): Robust WebSocket client with automatic reconnection, subscription management, and ping/pong keepalive
+- **WebSocket Manager** (`src/services/websocket-manager.ts`): WebSocket client with automatic reconnection, subscription management, and ping/pong keepalive
 - **AWS Clients** (`src/services/aws-clients.ts`): Pre-configured AWS SDK v3 clients for DynamoDB, S3, SQS, and SSM
 
 ### Key Endpoints
@@ -49,15 +49,16 @@ most every 2 s per queue, unless the worker has already sent a status.
 - `GET /healthcheck` - Health status including WebSocket connection state
 
 ### WebSocket Integration
-The service maintains a persistent WebSocket connection to `wss://events.compiler-explorer.com/beta` (configurable) for real-time communication. The WebSocketManager provides:
-- Automatic reconnection with exponential backoff
+The service maintains a persistent WebSocket connection to `wss://events.compiler-explorer.com/<environment>` (configurable) for real-time communication. The WebSocketManager provides:
+- Automatic reconnection: at once the first time, then every `reconnectInterval`, up to `maxReconnectAttempts` times
 - Topic-based subscription/unsubscription
 - Message serialization/deserialization
-- Connection health monitoring via ping/pong
+- Connection health monitoring via ping/pong (`PingMode` says which kind)
 
 ### Configuration
-- Port: Environment variable `PORT` or CLI flag `--port` (default: 3000)
-- WebSocket URL: Environment variable `WEBSOCKET_URL` or CLI flag `--websocket`
+- Environment: CLI flag `--env` or environment variable `ENVIRONMENT` (`prod`, `beta` or `staging`; required)
+- Port: Environment variable `PORT` or CLI flag `--port` (default: 10240)
+- WebSocket URL: Environment variable `WEBSOCKET_URL` or CLI flag `--websocket` (default: the environment's own)
 - AWS Region: Environment variable `AWS_REGION` (default: us-east-1)
 
 ### Build & Tooling

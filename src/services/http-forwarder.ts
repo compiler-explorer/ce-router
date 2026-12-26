@@ -119,8 +119,8 @@ export async function forwardToEnvironmentUrl(request: CompileRequest, targetUrl
             url: fullUrl,
             data: body,
             headers: forwardHeaders,
-            // Shorter than the deadlines wrapping us (nginx proxy_read_timeout, the ALB and
-            // CloudFront idle timeouts are all 60s) so that a slow target surfaces as this
+            // Shorter than the deadlines wrapping us (the ALB and CloudFront idle timeouts
+            // are both 60s) so that a slow target surfaces as this
             // service's own 502 naming the URL, rather than as whichever HTML error page the
             // first outer layer to give up happens to produce.
             timeout: 45000,
